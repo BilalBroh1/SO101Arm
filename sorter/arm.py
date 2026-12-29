@@ -84,7 +84,7 @@ class Follower:
         offset = int.from_bytes(cfg[28:30], 'little')
         if offset > 4095:
             raise ArmError(f"ID {motor}: malformed homing offset")
-        return dict(model=int.from_bytes(cfg[:2], 'little'), id=cfg[2],
+        row = dict(model=int.from_bytes(cfg[:2], 'little'), id=cfg[2],
                     range_min=int.from_bytes(cfg[6:8], 'little'),
                     range_max=int.from_bytes(cfg[8:10], 'little'),
                     homing_offset=-(offset & 2047) if offset & 2048 else offset,
@@ -92,6 +92,19 @@ class Follower:
                     torque_limit=int.from_bytes(state[8:10], 'little'),
                     position=int.from_bytes(state[16:18], 'little'),
                     voltage=state[22]/10, temperature=state[23], status=state[25], moving=state[26])
+        if motor == GRIPPER_ID:
+            # Reuse the two reads above. STS/SMS addresses are relative to
+            # register 3 for cfg and register 40 for state.
+            row["settings"] = {
+                "max_torque_limit": int.from_bytes(cfg[13:15], "little"),
+                "p": cfg[18], "d": cfg[19], "i": cfg[20],
+                "minimum_startup_force_raw": int.from_bytes(cfg[21:23], "little"),
+                "cw_dead_zone": cfg[23], "ccw_dead_zone": cfg[24],
+                "acceleration_raw": state[1],
+                "goal_time_raw": int.from_bytes(state[4:6], "little"),
+                "goal_velocity_raw": int.from_bytes(state[6:8], "little"),
+            }
+        return row
 
     def _write_gripper(self, register, value):
         # Only volatile gripper registers. Never address a body joint or broadcast.

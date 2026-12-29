@@ -23,6 +23,8 @@ With the arm supported, hands clear and the normal servo power disconnect access
 
 The default command checks IDs 1–6 at 1 Mbps. It reads the servo registers without writing positions, torque state, offsets or limits. A successful check requires six stationary, torque-off STS3215s in position mode. It compares the live IDs, homing offsets and position limits with the active LeRobot calibration file. The conservative test windows (4.8–6.0 V and 5–49 °C) are for this particular 5 V setup. They are not the manufacturer's full operating limits.
 
+For a gripper tracking error, use the same read-only `check` command and stop after sharing the new report. It prints the gripper settings and saves them under `initial.gripper.settings` using the same two register reads for ID 6. The report includes both dead zones, control gains, minimum startup force, maximum torque limit, acceleration, goal time and goal velocity. The active torque limit is in `initial.gripper.torque_limit`. These are current settings. They cannot tell us the force or current during a previous movement. A passing read does not confirm that the gripper can move.
+
 The default calibration path is
 
 ```text

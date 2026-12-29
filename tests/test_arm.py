@@ -1,5 +1,5 @@
 """Exercise the real Feetech SDK against six in-memory STS3215 register maps."""
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -110,6 +110,31 @@ class TestArm(unittest.TestCase):
             self.assertTrue(self.bus.closed)
             self.assertEqual(self.report["initial"]["shoulder_lift"]["homing_offset"], -2)
             self.assertEqual(self.report["initial"]["wrist_roll"]["voltage"], 5.4)
+
+    def test_check_reports_gripper_settings_from_existing_reads(self):
+        jaw = self.bus.memory[6]
+        jaw[16:18] = (500).to_bytes(2, "little")
+        jaw[21:28] = bytes([16, 32, 2, 42, 1, 9, 11])
+        jaw[41] = 12
+        jaw[44:48] = bytes([3, 1, 5, 2])
+        output = io.StringIO()
+        argv = ["milestone02.py", "check", "--port", "fake", "--calibration", str(self.ref)]
+        with chdir(self.ref.parent), redirect_stdout(output), patch("sys.argv", argv), \
+                patch.object(self.bus, "write", wraps=self.bus.write) as send:
+            self.assertEqual(cli.main(), 0)
+        packets = [call.args[0][2:7] for call in send.call_args_list]
+        self.assertEqual(packets, [[motor, 4, 2, address, size] for motor in range(1, 7)
+                                   for address, size in [(3, 31), (40, 27)]])
+        self.assertFalse(self.bus.tx)
+        self.assertIn('"cw_dead_zone": 9', output.getvalue())
+        path, = (self.ref.parent / "outputs/arm").glob("arm-*.json")
+        initial = json.loads(path.read_text())["initial"]
+        self.assertNotIn("settings", initial["wrist_roll"])
+        self.assertEqual(initial["gripper"]["settings"], {
+            "max_torque_limit": 500, "p": 16, "i": 2, "d": 32,
+            "minimum_startup_force_raw": 298, "cw_dead_zone": 9, "ccw_dead_zone": 11,
+            "acceleration_raw": 12, "goal_time_raw": 259, "goal_velocity_raw": 517,
+        })
 
     def test_preflight_blocks_without_writes(self):
         for address, value in [(3, 8), (5, 4), (9, 5), (31, 7), (33, 1), (40, 1),

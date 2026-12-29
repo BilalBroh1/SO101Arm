@@ -41,6 +41,10 @@ def run(args, report):
         initial = inspect(bus, calibration)
         report["initial"] = initial
         show(initial)
+        if args.mode == "check" and "settings" in initial["gripper"]:
+            jaw = initial["gripper"]
+            print("Gripper settings (raw registers):", json.dumps(jaw["settings"], indent=2))
+            print(f"Stored goal: {jaw['goal']}   Active torque limit: {jaw['torque_limit']}")
         require_ready(initial)
         print("All six calibration records agree with the servos. All torque is off.")
         if args.mode == "check":
