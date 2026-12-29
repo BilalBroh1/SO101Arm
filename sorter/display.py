@@ -64,7 +64,7 @@ def overlay(board, items, color, shape):
     cv.polylines(out, [box_polygon()], True, AMBER, 2, cv.LINE_AA)
     cv.drawMarker(out, tuple(map(int, BOX[0])), AMBER, cv.MARKER_CROSS, 14, 2)
     for i, item in enumerate(items, 1):
-        ink = MINT if item.matches(color, shape) else AMBER if item.shape == "unknown" else TEXT
+        ink = MINT if item.matches(color, shape) else AMBER if item.pose != "upright" else TEXT
         cv.drawContours(out, [item.contour], -1, ink, 2, cv.LINE_AA)
         x, y = round(item.x_mm), round(item.y_mm)
         cv.drawMarker(out, (x, y), TEXT, cv.MARKER_CROSS, 10, 2)
@@ -94,25 +94,26 @@ def dashboard(frame, wrist, grid, board, items, color, shape, status):
     else:
         fit_image(canvas, raw, 635, 110, 341, 210)
         fit_image(canvas, wrist, 983, 110, 181, 210)
-    label(canvas, "Amber = fixed box estimate    |    Shaded = ignored", 640, 345, AMBER, .52)
+    label(canvas, "Box estimate    /    Only upright pieces selectable", 640, 345, AMBER, .52)
     count = sum(i.matches(color, shape) for i in items)
     label(canvas, f"{count} selected   /   {len(items)} candidates", 640, 393, TEXT, .75, 2)
     label(canvas, f"[C] Color   {color.upper()}", 640, 428, MINT)
     label(canvas, f"[F] Shape   {shape.upper()}", 881, 428, MINT)
-    for x, title in zip((641, 706, 797, 915, 984, 1051, 1110), ("ID", "COLOR", "SHAPE", "X", "Y", "DEG", "FIT")):
+    columns = (640, 700, 770, 859, 944, 999, 1053, 1111)
+    for x, title in zip(columns, ("ID", "COLOR", "SHAPE", "POSE", "X", "Y", "DEG", "FIT")):
         label(canvas, title, x, 466, DIM, .43)
     for idx, item in enumerate(items[:9]):
         y = 496 + idx*33
         selected = item.matches(color, shape)
         ink = MINT if selected else DIM
-        label(canvas, f"{idx+1}{' *' if selected else ''}", 641, y, ink)
-        cv.circle(canvas, (690, y-6), 6, SWATCH[item.color], -1, cv.LINE_AA)
-        label(canvas, item.color, 706, y, TEXT)
-        label(canvas, item.shape, 797, y, AMBER if item.shape == "unknown" else TEXT)
-        label(canvas, round(item.x_mm), 915, y, ink)
-        label(canvas, round(item.y_mm), 984, y, ink)
-        label(canvas, "-" if item.angle_deg is None else item.angle_deg, 1051, y, ink)
-        label(canvas, f"{item.overlap:.2f}", 1110, y, ink)
+        cv.circle(canvas, (686, y-6), 5, SWATCH[item.color], -1, cv.LINE_AA)
+        pose_ink = AMBER if item.pose != "upright" else ink
+        cells = (f"{idx+1}{' *' if selected else ''}", item.color, item.shape, item.pose,
+                 round(item.x_mm), round(item.y_mm),
+                 "-" if item.angle_deg is None else item.angle_deg, f"{item.overlap:.2f}")
+        inks = (ink, TEXT, TEXT, pose_ink, ink, ink, ink, ink)
+        for x, value, cell_ink in zip(columns, cells, inks):
+            label(canvas, value, x, y, cell_ink, .48)
     if not items:
         label(canvas, "Place separated pieces on the grid.", 641, 506, DIM)
     if len(items) > 9:

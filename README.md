@@ -1,6 +1,6 @@
 # SO-101 sorting vision · milestone01
 
-A live, camera-only preview for the 22 × 28 inch dot board. It estimates the colour, shape, position and rotation of separated upright pieces. **There is no robot connection or motion control.** Leave the arm parked and supported. No servo power, LeRobot session, GPU or training data is required.
+A live, camera-only preview for the 22 × 28 inch dot board. It estimates the colour, shape, position and rotation of separated pieces. Keep the pieces upright for sorting. The dashboard flags likely sideways cylinders and triangular prisms for manual repositioning. **There is no robot connection or motion control.** Leave the arm parked and supported. No servo power, LeRobot session, GPU or training data is required.
 
 ## Windows 11 quick start
 
@@ -46,9 +46,10 @@ Calibration needs at least 75 of 180 dots, including four or more on each extrem
 
 - Coordinates are millimetres relative to the wall-left **dot** when facing the desk. +X points right, +Y towards you. The span is 550 × 700 mm. The origin is the bottom-right grid dot in the raw camera view. Crosses indicate estimated footprint centres. IDs are local to each frame.
 - The fixed box is an estimate at (265, 460) mm, rotated 59° clockwise, with nominal dimensions 114.3 × 50.8 × 63.5 mm. Its outline denotes the footprint. Perspective shifts the raised rim. The box and parked-arm masks are fixed in `sorter/vision.py`. They do not detect moved obstacles or establish arm reach.
-- The detector segments saturated colours, then compares each region with silhouettes of the three supplied geometries. Cube side and cylinder diameter are 35 mm. The equilateral triangle has 40 mm sides. All stand 35 mm tall. Height compensation assumes a camera 876.3 mm above the board with a vertical projection near (330.2, 0) mm. This is an estimate pending measurement.
-- **DEG** is clockwise in the board view. At 0° a cube edge runs along X or a triangle points toward the wall. Rotations repeat every 90° or 120° respectively. A cylinder has no preferred rotation.
-- **FIT** measures silhouette overlap from 0 to 1. The report's gap is the lead over the next best shape. Weak or ambiguous matches appear as unknown and cannot be selected. Mint outlines and asterisks mark filter matches. Shadows, partial occlusion, touching pieces or similar-coloured objects can cause misses and false positives.
+- The detector segments saturated colours, then compares each region with silhouettes of the three supplied geometries. Cube side and cylinder diameter are 35 mm. The equilateral triangle has 40 mm sides. All stand 35 mm tall when upright. Side templates project both ends of a horizontal cylinder or triangular prism. Height compensation assumes a camera 876.3 mm above the board with a vertical projection near (330.2, 0) mm. This is an estimate pending measurement.
+- **POSE** shows `upright`, `side` or `unknown` in the dashboard and as `pose` in each saved object record. Only upright detections can match the filters. Amber outlines on objects indicate skipped pieces. Place cylinders on a circular face and prisms on a triangular face. A cube resting on any face counts as upright. Shape and pose are estimates from one view. Similar outlines can be ambiguous.
+- **DEG** is clockwise in the board view. At 0° a cube edge runs along X or a triangle points toward the wall. Rotations repeat every 90° or 120° respectively. An upright cylinder has no preferred rotation. For a sideways piece, DEG follows the 35 mm axis between its ends, repeating every 180°.
+- **FIT** measures silhouette overlap from 0 to 1. The report's gap is the lead over the next best distinct shape across poses. The minimum gap is 0.025 for upright pieces and 0.03 for the more ambiguous side views. Weak or ambiguous matches appear as unknown and cannot be selected. Mint outlines and asterisks mark filter matches. Shadows, partial occlusion, touching pieces or similar-coloured objects can cause misses and false positives.
 - The ZIP includes raw overhead, optional wrist, dashboard and JSON report. For a valid grid it also includes the rectified board, colour mask and annotated view. Nothing is uploaded. Board coordinates still need independent physical validation and a board-to-robot transform before use in any future motion system.
 
 ## Send captures to GitHub

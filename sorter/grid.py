@@ -61,7 +61,7 @@ def calibrate(frame, seed=SEED):
         pix = candidates[keep][order[index]]
         if len(pix) < 60:
             return None
-        matrix, inliers = cv.findHomography(pix, world, cv.RANSAC, limit * 0.8)
+        matrix, inliers = cv.findHomography(pix, world, cv.USAC_DEFAULT, limit * 0.8)
         if matrix is None:
             return None
         valid = inliers.ravel().astype(bool)
