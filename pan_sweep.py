@@ -33,8 +33,8 @@ def observe(bus, report, goal, start, target, cap, stage):
     row.update(stage=stage, time=time.monotonic())
     report["samples"].append(row)
     flags = bus.sync_read("Torque_Enable", normalize=False)
-    if set(flags) != set(JOINTS) or any(flags[j] for j in JOINTS if j != PAN):
-        raise RuntimeError("Another joint is powered.")
+    if set(flags) != set(JOINTS) or any(flags[j] != report["initial_torque"][j] for j in JOINTS if j != PAN):
+        raise RuntimeError("Another joint's torque state changed.")
     if row["Status"] or not 48 <= row["Present_Voltage"] <= 60 or not 5 <= row["Present_Temperature"] < 50:
         raise RuntimeError("Servo fault, supply or temperature error.")
     pos = row["Present_Position"]
@@ -52,10 +52,12 @@ def execute(bus, report, direction=1):
     if not 0 < cap <= 1000:
         raise ValueError("Invalid active torque limit.")
     flags = bus.sync_read("Torque_Enable", normalize=False)
-    if set(flags) != set(JOINTS) or any(flags.values()):
-        raise ValueError("Start with all joints torque off.")
+    if set(flags) != set(JOINTS) or any(v not in (0, 1) for v in flags.values()):
+        raise ValueError("Invalid initial torque state.")
     report.update(start=start, target=target, counts=COUNTS, direction=direction,
-                  torque_limit=cap, samples=[], torque_off_verified=False)
+                  torque_limit=cap, samples=[], initial_torque=dict(flags),
+                  torque_restored_verified=False)
+    initial_pan_torque = flags[PAN]
     try:
         # Firmware can energize on a goal write. Preload the measured position.
         write(bus, "Goal_Position", start)
@@ -87,14 +89,15 @@ def execute(bus, report, direction=1):
     finally:
         for _ in range(3):
             try:
-                write(bus, "Torque_Enable", 0)
-                if read(bus, "Torque_Enable") == 0:
-                    report["torque_off_verified"] = True
+                write(bus, "Torque_Enable", initial_pan_torque)
+                if read(bus, "Torque_Enable") == initial_pan_torque:
+                    report["torque_restored_verified"] = True
+                    report["torque_off_verified"] = initial_pan_torque == 0
                     break
             except (Exception, KeyboardInterrupt) as exc:
                 report.setdefault("release_errors", []).append(str(exc))
-        if not report["torque_off_verified"]:
-            raise RuntimeError("Torque-off unconfirmed. Disconnect motor power.")
+        if not report["torque_restored_verified"]:
+            raise RuntimeError("Initial torque state could not be restored.")
 
 
 def main():
@@ -109,10 +112,12 @@ def main():
     try:
         robot = make_follower(args.port, report)
         with follower_bus(robot) as bus:
-            read_follower(robot, report)
+            read_follower(robot, report, allow_enabled=True)
             start = read(bus, "Present_Position")
             target = target_for(start, args.direction)
             print(f"Shoulder pan {start} -> {target} -> {start} counts (~24.7 degrees).", flush=True)
+            print("Preserving each joint's initial torque state. Powered joints remain powered on exit.",
+                  flush=True)
             execute(bus, report, args.direction)
             report["passed"] = True
     except (Exception, KeyboardInterrupt) as exc:

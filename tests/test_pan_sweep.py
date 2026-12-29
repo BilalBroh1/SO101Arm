@@ -10,6 +10,7 @@ class Bus:
         self.torque = 0
         self.writes = []
         self.stall = False
+        self.other_torque = 0
 
     def read(self, name, motor, *, normalize):
         assert motor == pan.PAN and normalize is False
@@ -18,7 +19,7 @@ class Bus:
                     Present_Voltage=54, Present_Temperature=27, Moving=0)[name]
 
     def sync_read(self, name, *, normalize):
-        return {j: self.torque if j == pan.PAN else 0 for j in JOINTS}
+        return {j: self.torque if j == pan.PAN else self.other_torque for j in JOINTS}
 
     def write(self, name, motor, value, *, normalize):
         assert motor == pan.PAN and normalize is False
@@ -62,6 +63,17 @@ class TestPanSweep(unittest.TestCase):
         with self.assertRaises(ValueError):
             pan.execute(bus, {})
         self.assertFalse(bus.writes)
+
+    def test_existing_powered_hold_sweeps_and_stays_powered(self):
+        bus, report = Bus(), {}
+        bus.torque = bus.other_torque = 1
+        pan.execute(bus, report)
+        self.assertEqual(report['target'], 2300)
+        self.assertEqual(report['return_position'], 2019)
+        self.assertTrue(report['torque_restored_verified'])
+        self.assertFalse(report['torque_off_verified'])
+        self.assertEqual(bus.writes[-1], ('Torque_Enable', 1))
+        self.assertEqual(bus.torque, 1)
 
     def test_stall_releases(self):
         bus, report = Bus(), {}

@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import unittest
 
-from check_lerobot import GRIPPER_REGISTERS, inspect_follower
+from check_lerobot import GRIPPER_REGISTERS, inspect_follower, read_follower
 
 
 CAPTURE = Path(__file__).parent / "milestone2testset1/arm-20261229-001213-601041.json"
@@ -62,6 +62,16 @@ class TestLeRobotCheck(unittest.TestCase):
         self.assertEqual(set(self.report["gripper_raw"]), set(GRIPPER_REGISTERS))
         self.assertEqual(self.report["gripper_raw"]["Torque_Limit"], 150)
         self.assertTrue(self.bus.closed)
+
+    def test_sweep_preflight_accepts_existing_hold_only_when_requested(self):
+        for state in self.bus.motors.values():
+            state["torque"] = 1
+        self.bus.connect()
+        with redirect_stdout(io.StringIO()):
+            read_follower(self.robot, self.report, allow_enabled=True)
+        self.assertEqual(self.report["issues"], [])
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, "Torque_Enable"):
+            read_follower(self.robot, self.report)
 
     def test_bad_calibration_and_torque_reported_without_writes(self):
         self.bus.reference["gripper"] = self.bus.reference["wrist_roll"]

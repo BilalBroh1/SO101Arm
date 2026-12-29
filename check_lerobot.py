@@ -56,7 +56,7 @@ def inspect_follower(robot, report, *, powered=False, compare=False):
             run_test(robot, report, read_follower, compare=compare)
 
 
-def read_follower(robot, report):
+def read_follower(robot, report, *, allow_enabled=False):
     bus = robot.bus
     reference = report["reference"] = {k: asdict(v) for k, v in robot.calibration.items()}
     readings = report["readings"] = {}
@@ -76,6 +76,10 @@ def read_follower(robot, report):
         if not 0 <= ref["range_min"] <= position <= ref["range_max"] <= 4095:
             issues.append(f"{name} outside position limits")
         for register in ("Torque_Enable", "Status", "Moving", "Operating_Mode"):
+            if register == "Torque_Enable" and allow_enabled:
+                if readings[register][name] not in (0, 1):
+                    issues.append(f"{name} invalid torque state")
+                continue
             if readings[register][name]:
                 issues.append(f"{name} {register}={readings[register][name]}")
         if not 48 <= readings["Present_Voltage"][name] <= 60:
