@@ -1,0 +1,360 @@
+{
+  "mode": "lerobot-gripper-compare",
+  "time_local": "20261229-142123-375874",
+  "port": "COM3",
+  "robot_id": "my_so101_follower",
+  "python": "3.12.14",
+  "passed": false,
+  "lerobot": "0.6.2",
+  "reference": {
+    "shoulder_pan": {
+      "id": 1,
+      "drive_mode": 0,
+      "homing_offset": -1824,
+      "range_min": 1161,
+      "range_max": 2993
+    },
+    "shoulder_lift": {
+      "id": 2,
+      "drive_mode": 0,
+      "homing_offset": -947,
+      "range_min": 804,
+      "range_max": 3022
+    },
+    "elbow_flex": {
+      "id": 3,
+      "drive_mode": 0,
+      "homing_offset": 1499,
+      "range_min": 976,
+      "range_max": 3181
+    },
+    "wrist_flex": {
+      "id": 4,
+      "drive_mode": 0,
+      "homing_offset": 271,
+      "range_min": 854,
+      "range_max": 3211
+    },
+    "wrist_roll": {
+      "id": 5,
+      "drive_mode": 0,
+      "homing_offset": 657,
+      "range_min": 0,
+      "range_max": 4095
+    },
+    "gripper": {
+      "id": 6,
+      "drive_mode": 0,
+      "homing_offset": 731,
+      "range_min": 1995,
+      "range_max": 3436
+    }
+  },
+  "readings": {
+    "Torque_Enable": {
+      "shoulder_pan": 0,
+      "shoulder_lift": 0,
+      "elbow_flex": 0,
+      "wrist_flex": 0,
+      "wrist_roll": 0,
+      "gripper": 0
+    },
+    "Present_Position": {
+      "shoulder_pan": 2022,
+      "shoulder_lift": 862,
+      "elbow_flex": 3147,
+      "wrist_flex": 2888,
+      "wrist_roll": 1994,
+      "gripper": 2036
+    },
+    "Present_Voltage": {
+      "shoulder_pan": 54,
+      "shoulder_lift": 54,
+      "elbow_flex": 54,
+      "wrist_flex": 54,
+      "wrist_roll": 54,
+      "gripper": 54
+    },
+    "Present_Temperature": {
+      "shoulder_pan": 24,
+      "shoulder_lift": 24,
+      "elbow_flex": 23,
+      "wrist_flex": 24,
+      "wrist_roll": 24,
+      "gripper": 25
+    },
+    "Status": {
+      "shoulder_pan": 0,
+      "shoulder_lift": 0,
+      "elbow_flex": 0,
+      "wrist_flex": 0,
+      "wrist_roll": 0,
+      "gripper": 0
+    },
+    "Moving": {
+      "shoulder_pan": 0,
+      "shoulder_lift": 0,
+      "elbow_flex": 0,
+      "wrist_flex": 0,
+      "wrist_roll": 0,
+      "gripper": 0
+    },
+    "Operating_Mode": {
+      "shoulder_pan": 0,
+      "shoulder_lift": 0,
+      "elbow_flex": 0,
+      "wrist_flex": 0,
+      "wrist_roll": 0,
+      "gripper": 0
+    }
+  },
+  "issues": [],
+  "live_calibration": {
+    "shoulder_pan": {
+      "id": 1,
+      "drive_mode": 0,
+      "homing_offset": -1824,
+      "range_min": 1161,
+      "range_max": 2993
+    },
+    "shoulder_lift": {
+      "id": 2,
+      "drive_mode": 0,
+      "homing_offset": -947,
+      "range_min": 804,
+      "range_max": 3022
+    },
+    "elbow_flex": {
+      "id": 3,
+      "drive_mode": 0,
+      "homing_offset": 1499,
+      "range_min": 976,
+      "range_max": 3181
+    },
+    "wrist_flex": {
+      "id": 4,
+      "drive_mode": 0,
+      "homing_offset": 271,
+      "range_min": 854,
+      "range_max": 3211
+    },
+    "wrist_roll": {
+      "id": 5,
+      "drive_mode": 0,
+      "homing_offset": 657,
+      "range_min": 0,
+      "range_max": 4095
+    },
+    "gripper": {
+      "id": 6,
+      "drive_mode": 0,
+      "homing_offset": 731,
+      "range_min": 1995,
+      "range_max": 3436
+    }
+  },
+  "gripper_raw": {
+    "CW_Dead_Zone": 1,
+    "CCW_Dead_Zone": 1,
+    "Minimum_Startup_Force": 16,
+    "P_Coefficient": 16,
+    "I_Coefficient": 0,
+    "D_Coefficient": 32,
+    "Torque_Limit": 150,
+    "Present_Velocity": 0,
+    "Present_Load": 0,
+    "Present_Current": 0
+  },
+  "preflight": {
+    "reference": {
+      "shoulder_pan": {
+        "id": 1,
+        "drive_mode": 0,
+        "homing_offset": -1824,
+        "range_min": 1161,
+        "range_max": 2993
+      },
+      "shoulder_lift": {
+        "id": 2,
+        "drive_mode": 0,
+        "homing_offset": -947,
+        "range_min": 804,
+        "range_max": 3022
+      },
+      "elbow_flex": {
+        "id": 3,
+        "drive_mode": 0,
+        "homing_offset": 1499,
+        "range_min": 976,
+        "range_max": 3181
+      },
+      "wrist_flex": {
+        "id": 4,
+        "drive_mode": 0,
+        "homing_offset": 271,
+        "range_min": 854,
+        "range_max": 3211
+      },
+      "wrist_roll": {
+        "id": 5,
+        "drive_mode": 0,
+        "homing_offset": 657,
+        "range_min": 0,
+        "range_max": 4095
+      },
+      "gripper": {
+        "id": 6,
+        "drive_mode": 0,
+        "homing_offset": 731,
+        "range_min": 1995,
+        "range_max": 3436
+      }
+    },
+    "readings": {
+      "Torque_Enable": {
+        "shoulder_pan": 0,
+        "shoulder_lift": 0,
+        "elbow_flex": 0,
+        "wrist_flex": 0,
+        "wrist_roll": 0,
+        "gripper": 0
+      },
+      "Present_Position": {
+        "shoulder_pan": 2022,
+        "shoulder_lift": 862,
+        "elbow_flex": 3147,
+        "wrist_flex": 2888,
+        "wrist_roll": 1994,
+        "gripper": 2036
+      },
+      "Present_Voltage": {
+        "shoulder_pan": 54,
+        "shoulder_lift": 54,
+        "elbow_flex": 54,
+        "wrist_flex": 54,
+        "wrist_roll": 54,
+        "gripper": 54
+      },
+      "Present_Temperature": {
+        "shoulder_pan": 24,
+        "shoulder_lift": 24,
+        "elbow_flex": 23,
+        "wrist_flex": 24,
+        "wrist_roll": 24,
+        "gripper": 25
+      },
+      "Status": {
+        "shoulder_pan": 0,
+        "shoulder_lift": 0,
+        "elbow_flex": 0,
+        "wrist_flex": 0,
+        "wrist_roll": 0,
+        "gripper": 0
+      },
+      "Moving": {
+        "shoulder_pan": 0,
+        "shoulder_lift": 0,
+        "elbow_flex": 0,
+        "wrist_flex": 0,
+        "wrist_roll": 0,
+        "gripper": 0
+      },
+      "Operating_Mode": {
+        "shoulder_pan": 0,
+        "shoulder_lift": 0,
+        "elbow_flex": 0,
+        "wrist_flex": 0,
+        "wrist_roll": 0,
+        "gripper": 0
+      }
+    },
+    "issues": [],
+    "live_calibration": {
+      "shoulder_pan": {
+        "id": 1,
+        "drive_mode": 0,
+        "homing_offset": -1824,
+        "range_min": 1161,
+        "range_max": 2993
+      },
+      "shoulder_lift": {
+        "id": 2,
+        "drive_mode": 0,
+        "homing_offset": -947,
+        "range_min": 804,
+        "range_max": 3022
+      },
+      "elbow_flex": {
+        "id": 3,
+        "drive_mode": 0,
+        "homing_offset": 1499,
+        "range_min": 976,
+        "range_max": 3181
+      },
+      "wrist_flex": {
+        "id": 4,
+        "drive_mode": 0,
+        "homing_offset": 271,
+        "range_min": 854,
+        "range_max": 3211
+      },
+      "wrist_roll": {
+        "id": 5,
+        "drive_mode": 0,
+        "homing_offset": 657,
+        "range_min": 0,
+        "range_max": 4095
+      },
+      "gripper": {
+        "id": 6,
+        "drive_mode": 0,
+        "homing_offset": 731,
+        "range_min": 1995,
+        "range_max": 3436
+      }
+    },
+    "gripper_raw": {
+      "CW_Dead_Zone": 1,
+      "CCW_Dead_Zone": 1,
+      "Minimum_Startup_Force": 16,
+      "P_Coefficient": 16,
+      "I_Coefficient": 0,
+      "D_Coefficient": 32,
+      "Torque_Limit": 150,
+      "Present_Velocity": 0,
+      "Present_Load": 0,
+      "Present_Current": 0
+    }
+  },
+  "movement": {
+    "start": 2036,
+    "target": 2052,
+    "previous_goal": 2081,
+    "samples": [
+      {
+        "stage": "preflight",
+        "Present_Position": 2036,
+        "Torque_Enable": 0,
+        "Torque_Limit": 150,
+        "Goal_Position": 2081,
+        "Status": 0,
+        "Moving": 0,
+        "Present_Current": 0,
+        "Present_Load": 0,
+        "Present_Velocity": 0,
+        "Present_Voltage": 54,
+        "Present_Temperature": 25
+      },
+      {
+        "stage": "hold",
+        "Present_Position": 2036,
+        "Torque_Enable": 0,
+        "Torque_Limit": 150,
+        "Goal_Position": 2036
+      }
+    ],
+    "stage": "hold",
+    "torque_off_verified": true
+  },
+  "error": "RuntimeError: Gripper torque, limit or goal readback mismatch."
+}
