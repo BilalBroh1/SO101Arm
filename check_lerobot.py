@@ -1,0 +1,104 @@
+"""Read the SO-101 via the existing LeRobot installation. No configuration or motion."""
+import argparse
+from dataclasses import asdict
+from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
+import json
+from pathlib import Path
+import sys
+
+
+ROBOT_ID = "my_so101_follower"
+JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+GRIPPER_REGISTERS = (
+    "CW_Dead_Zone", "CCW_Dead_Zone", "Minimum_Startup_Force",
+    "P_Coefficient", "I_Coefficient", "D_Coefficient", "Torque_Limit",
+    "Present_Velocity", "Present_Load", "Present_Current",
+)
+
+
+def inspect_follower(robot, report):
+    # Match the prior desktop diagnostics. robot.connect() also configures
+    # motors, so only open the bus and explicitly avoid torque writes on exit.
+    bus = robot.bus
+    if set(bus.motors) != set(JOINTS):
+        raise ValueError("Unexpected follower motor list")
+    reference = report["reference"] = {k: asdict(v) for k, v in robot.calibration.items()}
+    if set(reference) != set(JOINTS):
+        raise ValueError("Active LeRobot calibration missing or incomplete. Leave it unchanged.")
+    readings = report["readings"] = {}
+    issues = report["issues"] = []
+    try:
+        bus.connect()
+        for register in ("Torque_Enable", "Present_Position", "Present_Voltage",
+                         "Present_Temperature", "Status", "Moving", "Operating_Mode"):
+            values = bus.sync_read(register, normalize=False)
+            readings[register] = {name: int(values[name]) for name in JOINTS}
+        actual = report["live_calibration"] = {
+            k: asdict(v) for k, v in bus.read_calibration().items()
+        }
+        for number, name in enumerate(JOINTS, 1):
+            ref = reference[name]
+            if ref["id"] != number or actual.get(name) != ref:
+                issues.append(f"{name} calibration mismatch")
+            position = readings["Present_Position"][name]
+            if not 0 <= ref["range_min"] <= position <= ref["range_max"] <= 4095:
+                issues.append(f"{name} outside position limits")
+            for register in ("Torque_Enable", "Status", "Moving", "Operating_Mode"):
+                if readings[register][name]:
+                    issues.append(f"{name} {register}={readings[register][name]}")
+            if not 48 <= readings["Present_Voltage"][name] <= 60:
+                issues.append(f"{name} outside test voltage range")
+            if not 5 <= readings["Present_Temperature"][name] < 50:
+                issues.append(f"{name} outside test temperature range")
+        jaw = report["gripper_raw"] = {}
+        for register in GRIPPER_REGISTERS:
+            jaw[register] = int(bus.read(register, "gripper", normalize=False))
+        if not 0 < jaw["Torque_Limit"] <= 1000:
+            issues.append("Invalid gripper torque limit")
+    finally:
+        if bus.is_connected:
+            bus.disconnect(disable_torque=False)
+    print("Positions (counts)", readings["Present_Position"])
+    print("Gripper registers (raw)", jaw)
+    if issues:
+        raise ValueError(", ".join(issues))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", default="COM3")
+    args = parser.parse_args()
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    folder = Path(__file__).resolve().parent / "outputs" / "arm"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"arm-{stamp}.json"
+    report = dict(mode="lerobot-check", time_local=stamp, port=args.port, robot_id=ROBOT_ID,
+                  python=sys.version.split()[0], passed=False)
+    with path.open("x", encoding="utf-8") as file:
+        try:
+            try:
+                report["lerobot"] = version("lerobot")
+            except PackageNotFoundError:
+                # The original desktop setup may load a source checkout directly.
+                import lerobot
+                report["lerobot"] = getattr(lerobot, "__version__", "source checkout")
+            from lerobot.robots.so_follower import SOFollower, SOFollowerRobotConfig
+
+            print("LeRobot", report["lerobot"], "read-only check on", args.port)
+            robot = SOFollower(SOFollowerRobotConfig(
+                port=args.port, id=ROBOT_ID, cameras={}, disable_torque_on_disconnect=False))
+            inspect_follower(robot, report)
+            report["passed"] = True
+            print("Six motors responded. Calibration matched. Torque reported off.")
+        except (Exception, KeyboardInterrupt) as exc:
+            report["error"] = f"{type(exc).__name__}: {exc}"
+            print("Check stopped.", report["error"])
+        finally:
+            json.dump(report, file, indent=2)
+            print("Report", path)
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

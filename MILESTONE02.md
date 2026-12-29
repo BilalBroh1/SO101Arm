@@ -1,6 +1,18 @@
 # Milestone 02 · SO-101 follower checks
 
-This is a separate terminal tool for the six STS3215 servos on this Windows 11 setup. **Start with the read-only check.** The camera dashboard and its S key still have no motor access. You do not need to run LeRobot, the dashboard or either camera during these checks.
+## Current step · Check the existing LeRobot installation
+
+Support the arm so it cannot sag, keep clear of the gripper and close other programs using the CH343 adapter. With the usual servo supply connected and the adapter confirmed on COM3, run `.\check_lerobot.bat` in PowerShell from this repository. To specify a different confirmed adapter, pass `--port COM4` with the actual port.
+
+The launcher uses `%USERPROFILE%\miniforge3\envs\lerobot\python.exe` without installing packages. If your working environment is elsewhere, activate it and run `python check_lerobot.py`. The camera dashboard stays in its own environment.
+
+The script opens the LeRobot SOFollower motor bus directly with the existing `my_so101_follower` calibration. It reads all six joints, compares their calibration and collects gripper settings. It skips robot configuration and leaves torque unchanged, including when disconnecting. Keep clear if torque is already enabled. A pass verifies communication and calibration consistency only.
+
+Stop here and share the newest `outputs\arm\arm-*.json` in `tests/milestone2testset1/` or in chat. The report includes LeRobot and Python versions, raw readings and any errors. Review it before uploading.
+
+## Earlier standalone diagnostics
+
+The following `arm.bat` commands use the standalone Feetech driver. They are independent of the LeRobot check above. Skip these during the LeRobot transition.
 
 ## 1. Identify the adapter
 

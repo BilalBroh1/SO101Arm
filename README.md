@@ -1,6 +1,6 @@
 # SO-101 sorting arm
 
-- **Milestone 02** | [Arm connection, calibration verification and gripper checks](MILESTONE02.md). Start with the read-only port list and inspection. Powered testing is a separate interactive command.
+- **Milestone 02** | [Check the arm in the existing LeRobot environment](MILESTONE02.md). Run `.\check_lerobot.bat` for a read-only report.
 - **Milestone 01** | Camera dashboard and capture instructions below.
 
 ## Milestone 01 · Sorting vision
