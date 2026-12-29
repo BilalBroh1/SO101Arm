@@ -75,6 +75,37 @@ class TestPanSweep(unittest.TestCase):
         self.assertEqual(bus.writes[-1], ('Torque_Enable', 1))
         self.assertEqual(bus.torque, 1)
 
+    def test_six_count_settling_error_still_returns(self):
+        # Physical report pan-20261229-154701: 2023 -> 2298 against 2304,
+        # with Moving=0. Previously the four-count tolerance stopped the return.
+        bus, report = Bus(), {}
+        bus.position = bus.goal = 2023
+        bus.torque = bus.other_torque = 1
+        original_write = bus.write
+        def lagged_write(name, motor, value, *, normalize):
+            previous = bus.position
+            original_write(name, motor, value, normalize=normalize)
+            if name == "Goal_Position" and value != previous:
+                bus.position = value - 6 if value > previous else value + 6
+        with patch.object(bus, "write", side_effect=lagged_write):
+            pan.execute(bus, report)
+        self.assertEqual(report["outward_position"], 2298)
+        self.assertLessEqual(abs(report["return_position"]-2023), 8)
+        self.assertIn(("Goal_Position", 2023), bus.writes)
+        self.assertTrue(report["torque_restored_verified"])
+
+    def test_endpoint_requires_moving_flag_to_clear(self):
+        bus, report = Bus(), {}
+        original_read = bus.read
+        def moving_read(name, motor, *, normalize):
+            if name == "Moving":
+                return 1
+            return original_read(name, motor, normalize=normalize)
+        with patch.object(bus, "read", side_effect=moving_read), self.assertRaises(TimeoutError):
+            pan.execute(bus, report)
+        self.assertNotIn("return_position", report)
+        self.assertTrue(report["torque_restored_verified"])
+
     def test_stall_releases(self):
         bus, report = Bus(), {}
         bus.stall = True

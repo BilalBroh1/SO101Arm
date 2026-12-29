@@ -10,6 +10,7 @@ from check_lerobot import JOINTS, follower_bus, make_follower, read_follower
 PAN = "shoulder_pan"
 LOWER, UPPER = 1161, 2993
 COUNTS = round(24.7 * 4096 / 360)
+ENDPOINT_TOLERANCE = 8  # ~0.7 degrees; measured static error was six counts.
 
 
 def read(bus, register):
@@ -80,7 +81,9 @@ def execute(bus, report, direction=1):
                     error = abs(row["Present_Position"]-current)
                     if error > 24:
                         raise RuntimeError("Shoulder-pan tracking error exceeds 24 counts.")
-                    if error <= (4 if current == endpoint else 12):
+                    endpoint_reached = current == endpoint
+                    if error <= (ENDPOINT_TOLERANCE if endpoint_reached else 12) and (
+                            not endpoint_reached or not row["Moving"]):
                         break
                     if time.monotonic() >= deadline:
                         raise TimeoutError("Shoulder pan did not reach its target.")
