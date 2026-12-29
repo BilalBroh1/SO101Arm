@@ -84,6 +84,24 @@ In PowerShell, run `git pull --ff-only` from the repository. If it succeeds, run
 
 The test rechecks all six joints. It requires torque off before the position write and a torque limit of at most 150/1000. The first position write tells ID 6 to hold the measured position. The tool verifies torque on, position and limit immediately and again after 120 ms. It sends no separate torque-on command in this mode. If both checks pass, it requests six steps of five counts each, about 2.6 motor degrees total. Actual travel and force can vary. It checks each step, requests no closing return and uses the same torque-off procedure as the probe. Never increase torque to force a pass.
 
+## 6. Diagnose a tracking error on the goal-enabled gripper
+
+Use this **powered** diagnostic only on the follower whose probe confirmed that a position write enables torque. It is a single small opening test. Leave cameras and other controllers closed. Clamp the base, support every link mechanically, leave the jaws empty with clearance and keep the power disconnect reachable from outside the mechanism. **Disconnect motor power immediately for unexpected motion, a hang or unconfirmed torque-off.** Do not rely on Ctrl+C alone.
+
+Follow sections 1 and 2 to confirm the adapter and run the read-only check. If that check fails or the active limit is outside 1–150, stop and share the check JSON. The volatile limit may reset when power is removed. Never adjust it to get past this check.
+
+With COM3 confirmed, run once in PowerShell.
+
+```powershell
+.\arm.bat trace-gripper --port COM3
+```
+
+1. Only after the torque-off prompt, gently open the free jaw a few degrees by hand as in section 3. Stop if there is resistance. Release it, move clear and type `CHECK`.
+2. At the powered prompt, press Enter to cancel or type `TRACE 6` only when everyone is clear. ID 6 will energize to hold the measured position. After verifying the hold, the tool requests one opening of eight encoder counts (about 0.7 motor degrees). Actual travel can differ. There is no return command.
+3. The tool attempts to release torque and verify it after any write. Keep clear until confirmed. Stop after one run and share the newest `outputs\arm\arm-*.json` even if blocked.
+
+The report saves raw velocity, load and current registers for ID 6. Opening samples target 40, 80 and 120 ms after the command acknowledgement. Check actual elapsed times in the JSON. A fault or moving flag stops the test early. The final position must be within three counts of the target. These samples may miss brief transients and do not measure jaw force. This mode never writes limits or calibration.
+
 ## Development
 
 `requirements.txt` includes both camera and arm dependencies for the full test suite. The batch launchers install their own subset. Run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The arm tests use the Feetech SDK with emulated serial responses and never open a hardware port.

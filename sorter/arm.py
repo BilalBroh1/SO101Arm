@@ -13,6 +13,7 @@ CALIBRATION = (Path.home() / ".cache/huggingface/lerobot/calibration/robots"
 # STS/SMS register addresses from LeRobot's motors/feetech/tables.py.
 TORQUE, GOAL, LIMIT = 40, 42, 48
 EXCURSION = 30
+TRACE_STEP = 8
 TEST_LIMIT = 150  # 15% command ceiling, not a measured force limit
 
 
@@ -45,9 +46,10 @@ class _Port(scs.PortHandler):
 
 
 class Follower:
-    def __init__(self, port):
+    def __init__(self, port, *, trace=False):
         self.port = _Port(port)
         self.packet = scs.PacketHandler(0)
+        self.trace = trace
 
     def __enter__(self):
         if not self.port.setBaudRate(1_000_000):
@@ -80,7 +82,9 @@ class Follower:
     def sample(self, motor):
         # Read model through mode, then volatile registers through moving.
         cfg = self._read(motor, 3, 31)
-        state = self._read(motor, TORQUE, 27)
+        # In trace mode verify the longer read works before any powered write.
+        trace_jaw = self.trace and motor == GRIPPER_ID
+        state = self._read(motor, TORQUE, 31 if trace_jaw else 27)
         offset = int.from_bytes(cfg[28:30], 'little')
         if offset > 4095:
             raise ArmError(f"ID {motor}: malformed homing offset")
@@ -104,6 +108,11 @@ class Follower:
                 "goal_time_raw": int.from_bytes(state[4:6], "little"),
                 "goal_velocity_raw": int.from_bytes(state[6:8], "little"),
             }
+        if trace_jaw:
+            # STS/SMS registers 58, 60 and 69. Preserve raw direction bits.
+            row.update(velocity_raw=int.from_bytes(state[18:20], "little"),
+                       load_raw=int.from_bytes(state[20:22], "little"),
+                       current_raw=int.from_bytes(state[29:31], "little"))
         return row
 
     def _write_gripper(self, register, value):
@@ -130,6 +139,8 @@ class Follower:
         """Re-check after operator consent. Positive counts open the stock jaw."""
         if probe and goal_enables_torque:
             raise ArmError("A setup probe must stop on unexpected torque.")
+        if self.trace and not goal_enables_torque:
+            raise ArmError("Trace requires a confirmed goal-enabled gripper.")
         fresh = inspect(self, calibration)
         report["preflight"] = fresh
         require_ready(fresh)
@@ -139,6 +150,9 @@ class Follower:
         jaw = fresh["gripper"]
         start = jaw["position"]
         target = start if probe else start + EXCURSION
+        if self.trace:
+            require_trace_limit(jaw)
+            target = start + TRACE_STEP
         limits = calibration["gripper"]
         if start < limits["range_min"] + 10 or target > limits["range_max"] - 15:
             raise ArmError("Gripper too close to an end stop. No movement command sent.")
@@ -170,6 +184,17 @@ class Follower:
                 report["stage"] = "enable"
                 self._write_gripper(TORQUE, 1)
             self._verify_gripper(calibration, start, cap, 1, 3, report)
+            if self.trace:
+                report["stage"] = "trace_open"
+                self._write_gripper(GOAL, target)
+                sent = time.monotonic()
+                for delay in (0.04, 0.08, 0.12):
+                    time.sleep(max(0, sent + delay - time.monotonic()))
+                    # No second goal. Require actual progress at the final read.
+                    tolerance = 3 if delay == 0.12 else TRACE_STEP
+                    self._verify_gripper(calibration, target, cap, 1, tolerance, report,
+                                         sent=sent)
+                return
             report["stage"] = "open"
             for delta in range(5, EXCURSION+1, 5):
                 self._write_gripper(GOAL, start+delta)
@@ -181,11 +206,15 @@ class Follower:
             self._release(report)
 
     def _verify_gripper(self, calibration, goal, cap, torque, tolerance, report,
-                        *, expected_position=None):
+                        *, expected_position=None, sent=None):
         state = self.sample(GRIPPER_ID)
         state["stage"] = report["stage"]
+        if sent is not None:
+            state["elapsed_ms"] = round((time.monotonic() - sent) * 1000, 2)
         report["samples"].append(state)
         issues = check_state(state, GRIPPER_ID, calibration["gripper"], torque)
+        if sent is not None and state["position"] > goal + 3:
+            issues.append("gripper overshoot")
         if state["goal"] != goal or state["torque_limit"] != cap:
             issues.append("goal or torque limit readback differs")
         expected = goal if expected_position is None else expected_position
@@ -193,6 +222,12 @@ class Follower:
             issues.append("gripper tracking error")
         if issues:
             raise ArmError(f"{report['stage']} (torque={state['torque']}): " + ", ".join(issues))
+
+
+def require_trace_limit(jaw):
+    if not 0 < jaw["torque_limit"] <= TEST_LIMIT:
+        raise ArmError(f"Trace requires an existing torque limit of 1..{TEST_LIMIT}, "
+                       f"found {jaw['torque_limit']}. No writes sent. Share this report.")
 
 
 def check_state(row, motor, expected, torque=0):

@@ -7,8 +7,8 @@ import sys
 
 from serial.tools import list_ports
 
-from sorter.arm import (ArmError, CALIBRATION, EXCURSION, Follower, JOINTS,
-                        inspect, load_calibration, require_ready)
+from sorter.arm import (ArmError, CALIBRATION, EXCURSION, Follower, JOINTS, TRACE_STEP,
+                        inspect, load_calibration, require_ready, require_trace_limit)
 
 
 def show(rows):
@@ -37,7 +37,8 @@ def run(args, report):
         calibration = {}
 
     print(f"Reading IDs 1-6 on {args.port}. No torque changes during inspection.")
-    with Follower(args.port) as bus:
+    trace = args.mode == "trace-gripper"
+    with Follower(args.port, trace=trace) as bus:
         initial = inspect(bus, calibration)
         report["initial"] = initial
         show(initial)
@@ -49,6 +50,8 @@ def run(args, report):
         print("All six calibration records agree with the servos. All torque is off.")
         if args.mode == "check":
             return
+        if trace:
+            require_trace_limit(initial["gripper"])
         if args.mode == "probe-gripper":
             confirm("ID 6 setup probe. Leave the jaw where it is. Torque may turn on.\n"
                     "Secure the arm, empty the jaws and keep fingers and cables clear.\n"
@@ -74,13 +77,16 @@ def run(args, report):
         print("Manual opening verified on ID 6.")
         if args.mode == "verify-gripper":
             return
-        goal_enables_torque = args.mode == "test-gripper-auto"
+        if trace:
+            require_trace_limit(opened["gripper"])
+        goal_enables_torque = trace or args.mode == "test-gripper-auto"
         if goal_enables_torque:
             print("The first position command will power the gripper after you confirm.")
-        confirm(f"POWERED TEST: ID 6 only, open by {EXCURSION} counts (~2.6 motor degrees).\n"
+        travel = TRACE_STEP if trace else EXCURSION
+        confirm(f"POWERED TEST: ID 6 only, open by {travel} counts (~{travel*360/4096:.1f} motor degrees).\n"
                 "Check the arm is secured, jaws empty, fingers and cables clear.\n"
                 "Be ready to disconnect motor power immediately. Ctrl+C requests a stop.",
-                "OPEN 6")
+                "TRACE 6" if trace else "OPEN 6")
         report["movement"] = {}
         bus.test_gripper(calibration, opened, report["movement"],
                          goal_enables_torque=goal_enables_torque)
@@ -91,8 +97,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", nargs="?", default="check",
                         choices=("ports", "check", "verify-gripper", "probe-gripper",
-                                 "test-gripper", "test-gripper-auto"),
-                        help="Use test-gripper-auto only if a probe showed the goal write enables torque.")
+                                 "test-gripper", "test-gripper-auto", "trace-gripper"),
+                        help="Use test-gripper-auto or trace-gripper only if a probe showed "
+                             "the goal write enables torque.")
     parser.add_argument("--port", default="COM3", help="Confirmed follower adapter (default COM3)")
     parser.add_argument("--calibration", type=Path, default=CALIBRATION)
     args = parser.parse_args()

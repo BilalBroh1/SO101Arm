@@ -90,6 +90,8 @@ class TestArm(unittest.TestCase):
             self.addCleanup(mock.stop)
 
     def operator(self, prompt):
+        if "TRACE 6" in prompt:
+            return "TRACE 6" if self.accept else ""
         if "PROBE 6" in prompt:
             return "PROBE 6" if self.accept else ""
         if "CHECK" in prompt:
@@ -175,6 +177,64 @@ class TestArm(unittest.TestCase):
         self.assertEqual(self.bus.tx, [(6, 48, 150), (6, 42, 2108), (6, 40, 1)]
                          + [(6, 42, 2108+i) for i in range(5, 31, 5)]
                          + [(6, 40, 0)])
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def prepare_trace(self):
+        jaw = self.bus.memory[6]
+        jaw[48:50] = (150).to_bytes(2, "little")
+        jaw[58:62] = bytes([1, 128, 2, 4])
+        jaw[69:71] = bytes([3, 1])
+        self.bus.auto_enable_on = 42
+
+    def test_trace_one_goal_and_release(self):
+        self.prepare_trace()
+        self.execute("trace-gripper")
+        self.assertEqual(self.bus.tx, [(6, 42, 2108), (6, 42, 2116), (6, 40, 0)])
+        movement = self.report["movement"]
+        self.assertTrue(movement["torque_off_verified"])
+        self.assertEqual(movement["target"], 2116)
+        self.assertEqual(len(movement["samples"]), 5)
+        for row in movement["samples"][2:]:
+            self.assertEqual(row["stage"], "trace_open")
+            self.assertIn("elapsed_ms", row)
+            self.assertEqual((row["velocity_raw"], row["load_raw"], row["current_raw"]),
+                             (32769, 1026, 259))
+
+    def test_trace_no_motion_does_not_pass(self):
+        self.prepare_trace()
+        self.bus.stall = True
+        with self.assertRaisesRegex(ArmError, "tracking error"):
+            self.execute("trace-gripper")
+        self.assertEqual(self.bus.tx, [(6, 42, 2108), (6, 42, 2116), (6, 40, 0)])
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_trace_blocks_high_limit_and_rechecks_after_consent(self):
+        with self.assertRaisesRegex(ArmError, "found 500"):
+            self.execute("trace-gripper")
+        self.prepare_trace()
+        def reset_limit(prompt):
+            if "TRACE 6" in prompt:
+                self.bus.memory[6][48:50] = (500).to_bytes(2, "little")
+            return self.operator(prompt)
+        with patch("builtins.input", side_effect=reset_limit), self.assertRaisesRegex(ArmError, "found 500"):
+            self.execute("trace-gripper")
+        self.assertFalse(self.bus.tx)
+
+    def test_trace_needs_own_confirmation(self):
+        self.prepare_trace()
+        def wrong_confirmation(prompt):
+            return self.operator(prompt) if "CHECK" in prompt else "OPEN 6"
+        with patch("builtins.input", side_effect=wrong_confirmation):
+            with self.assertRaisesRegex(ArmError, "Cancelled"):
+                self.execute("trace-gripper")
+        self.assertFalse(self.bus.tx)
+
+    def test_trace_lost_step_ack_releases(self):
+        self.prepare_trace()
+        self.bus.drop = (6, 42, 2116)
+        with self.assertRaises(ArmError):
+            self.execute("trace-gripper")
+        self.assertEqual(self.bus.tx[-1], (6, 40, 0))
         self.assertTrue(self.report["movement"]["torque_off_verified"])
 
     def test_goal_powered_opening_from_probed_position(self):
