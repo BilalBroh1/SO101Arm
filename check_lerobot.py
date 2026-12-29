@@ -1,4 +1,4 @@
-"""Read the SO-101 via the existing LeRobot installation. No configuration or motion."""
+"""Check the SO-101 through LeRobot. Read-only unless --test-gripper is requested."""
 import argparse
 from dataclasses import asdict
 from datetime import datetime
@@ -17,48 +17,55 @@ GRIPPER_REGISTERS = (
 )
 
 
-def inspect_follower(robot, report):
-    # Match the prior desktop diagnostics. robot.connect() also configures
-    # motors, so only open the bus and explicitly avoid torque writes on exit.
+def inspect_follower(robot, report, *, powered=False):
+    # Use only the bus. robot.connect() would also configure the motors.
     bus = robot.bus
     if set(bus.motors) != set(JOINTS):
         raise ValueError("Unexpected follower motor list")
-    reference = report["reference"] = {k: asdict(v) for k, v in robot.calibration.items()}
-    if set(reference) != set(JOINTS):
+    if set(robot.calibration) != set(JOINTS):
         raise ValueError("Active LeRobot calibration missing or incomplete. Leave it unchanged.")
-    readings = report["readings"] = {}
-    issues = report["issues"] = []
     try:
         bus.connect()
-        for register in ("Torque_Enable", "Present_Position", "Present_Voltage",
-                         "Present_Temperature", "Status", "Moving", "Operating_Mode"):
-            values = bus.sync_read(register, normalize=False)
-            readings[register] = {name: int(values[name]) for name in JOINTS}
-        actual = report["live_calibration"] = {
-            k: asdict(v) for k, v in bus.read_calibration().items()
-        }
-        for number, name in enumerate(JOINTS, 1):
-            ref = reference[name]
-            if ref["id"] != number or actual.get(name) != ref:
-                issues.append(f"{name} calibration mismatch")
-            position = readings["Present_Position"][name]
-            if not 0 <= ref["range_min"] <= position <= ref["range_max"] <= 4095:
-                issues.append(f"{name} outside position limits")
-            for register in ("Torque_Enable", "Status", "Moving", "Operating_Mode"):
-                if readings[register][name]:
-                    issues.append(f"{name} {register}={readings[register][name]}")
-            if not 48 <= readings["Present_Voltage"][name] <= 60:
-                issues.append(f"{name} outside test voltage range")
-            if not 5 <= readings["Present_Temperature"][name] < 50:
-                issues.append(f"{name} outside test temperature range")
-        jaw = report["gripper_raw"] = {}
-        for register in GRIPPER_REGISTERS:
-            jaw[register] = int(bus.read(register, "gripper", normalize=False))
-        if not 0 < jaw["Torque_Limit"] <= 1000:
-            issues.append("Invalid gripper torque limit")
+        read_follower(robot, report)
+        if powered:
+            from lerobot_gripper import run_test
+            run_test(robot, report, read_follower)
     finally:
         if bus.is_connected:
             bus.disconnect(disable_torque=False)
+
+
+def read_follower(robot, report):
+    bus = robot.bus
+    reference = report["reference"] = {k: asdict(v) for k, v in robot.calibration.items()}
+    readings = report["readings"] = {}
+    issues = report["issues"] = []
+    for register in ("Torque_Enable", "Present_Position", "Present_Voltage",
+                     "Present_Temperature", "Status", "Moving", "Operating_Mode"):
+        values = bus.sync_read(register, normalize=False)
+        readings[register] = {name: int(values[name]) for name in JOINTS}
+    actual = report["live_calibration"] = {
+        k: asdict(v) for k, v in bus.read_calibration().items()
+    }
+    for number, name in enumerate(JOINTS, 1):
+        ref = reference[name]
+        if ref["id"] != number or actual.get(name) != ref:
+            issues.append(f"{name} calibration mismatch")
+        position = readings["Present_Position"][name]
+        if not 0 <= ref["range_min"] <= position <= ref["range_max"] <= 4095:
+            issues.append(f"{name} outside position limits")
+        for register in ("Torque_Enable", "Status", "Moving", "Operating_Mode"):
+            if readings[register][name]:
+                issues.append(f"{name} {register}={readings[register][name]}")
+        if not 48 <= readings["Present_Voltage"][name] <= 60:
+            issues.append(f"{name} outside test voltage range")
+        if not 5 <= readings["Present_Temperature"][name] < 50:
+            issues.append(f"{name} outside test temperature range")
+    jaw = report["gripper_raw"] = {}
+    for register in GRIPPER_REGISTERS:
+        jaw[register] = int(bus.read(register, "gripper", normalize=False))
+    if not 0 < jaw["Torque_Limit"] <= 1000:
+        issues.append("Invalid gripper torque limit")
     print("Positions (counts)", readings["Present_Position"])
     print("Gripper registers (raw)", jaw)
     if issues:
@@ -66,14 +73,19 @@ def inspect_follower(robot, report):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", default="COM3")
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--port")
+    parser.add_argument("--test-gripper", action="store_true",
+                        help="Prompt before one powered ID 6 opening. Requires --port.")
     args = parser.parse_args()
+    if args.test_gripper and not args.port:
+        parser.error("Specify the confirmed follower port explicitly with --port.")
+    args.port = args.port or "COM3"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder = Path(__file__).resolve().parent / "outputs" / "arm"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"arm-{stamp}.json"
-    report = dict(mode="lerobot-check", time_local=stamp, port=args.port, robot_id=ROBOT_ID,
+    report = dict(mode="lerobot-gripper" if args.test_gripper else "lerobot-check", time_local=stamp, port=args.port, robot_id=ROBOT_ID,
                   python=sys.version.split()[0], passed=False)
     with path.open("x", encoding="utf-8") as file:
         try:
@@ -85,16 +97,24 @@ def main():
                 report["lerobot"] = getattr(lerobot, "__version__", "source checkout")
             from lerobot.robots.so_follower import SOFollower, SOFollowerRobotConfig
 
-            print("LeRobot", report["lerobot"], "read-only check on", args.port)
+            print("LeRobot", report["lerobot"], report["mode"], "on", args.port)
             robot = SOFollower(SOFollowerRobotConfig(
                 port=args.port, id=ROBOT_ID, cameras={}, disable_torque_on_disconnect=False))
-            inspect_follower(robot, report)
+            inspect_follower(robot, report, powered=args.test_gripper)
             report["passed"] = True
-            print("Six motors responded. Calibration matched. Torque reported off.")
+            if args.test_gripper:
+                print("Small opening tracked.")
+            else:
+                print("Six motors responded. Calibration matched. Torque reported off.")
         except (Exception, KeyboardInterrupt) as exc:
             report["error"] = f"{type(exc).__name__}: {exc}"
             print("Check stopped.", report["error"])
         finally:
+            motion = report.get("movement", {})
+            if motion.get("torque_off_verified") is False:
+                print("WARNING: keep clear and disconnect motor power immediately.")
+            elif motion.get("torque_off_verified"):
+                print("Gripper torque verified off.")
             json.dump(report, file, indent=2)
             print("Report", path)
     return 0 if report["passed"] else 1

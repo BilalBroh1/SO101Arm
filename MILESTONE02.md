@@ -8,7 +8,17 @@ The launcher uses `%USERPROFILE%\miniforge3\envs\lerobot\python.exe` without ins
 
 The script opens the LeRobot SOFollower motor bus directly with the existing `my_so101_follower` calibration. It reads all six joints, compares their calibration and collects gripper settings. It skips robot configuration and leaves torque unchanged, including when disconnecting. Keep clear if torque is already enabled. A pass verifies communication and calibration consistency only.
 
-Stop here and share the newest `outputs\arm\arm-*.json` in `tests/milestone2testset1/` or in chat. The report includes LeRobot and Python versions, raw readings and any errors. Review it before uploading.
+Share the newest `outputs\arm\arm-*.json` in `tests/milestone2testset1/` or in chat. The report includes LeRobot and Python versions, raw readings and any errors. Review it before uploading.
+
+## LeRobot gripper test after a passing check
+
+This is a **powered test** for the previously verified follower with gripper ID 6. The default command remains read-only. Support the links mechanically, keep the jaws empty and clear of hands and cables, and keep the motor power disconnect within reach. Stop if there is a jam. Cut motor power immediately if the program hangs, motion is unexpected or torque off cannot be verified.
+
+Run `.\check_lerobot.bat --test-gripper --port COM3` once. Leave the jaw in place. The tool checks all six motors, waits for `OPEN 6`, then repeats the checks. Enter a blank line to cancel.
+
+With a zero startup goal and the expected settings, the tool requests a brief hold at the measured position and immediately requests torque off. **This hold can energize the gripper at the existing 500/1000 limit.** It verifies release and position before reducing the volatile limit. It checks the new limit and hold before requesting one opening of eight encoder counts (about 0.7 motor degrees) at 150/1000 or less. The motion may be hard to see. These settings do not guarantee actual travel or force.
+
+The report includes the goal, position, current, load, velocity, voltage and temperature. The tool attempts to verify torque off on exit, leaves any reduced limit in place and sends no closing command. Share the newest JSON even on failure. Do not repeat an unsuccessful test or increase the limit.
 
 ## Earlier standalone diagnostics
 
