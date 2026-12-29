@@ -1,6 +1,6 @@
 # SO-101 sorting arm
 
-- **Milestone 02** | [Check the arm in the existing LeRobot environment](MILESTONE02.md). Run `.\check_lerobot.bat` for a read-only report.
+- **Milestone 02** | [Record a hand-guided route with LeRobot](MILESTONE02.md). Run `.\teach.bat` with the arm supported and the jaws empty.
 - **Milestone 01** | Camera dashboard and capture instructions below.
 
 ## Milestone 01 · Sorting vision

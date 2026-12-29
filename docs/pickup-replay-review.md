@@ -28,6 +28,6 @@ Use the recording's own calibration to interpret it. For each body joint, round 
 
 The replay's gripper goals span 2013 to 2813. Its 45 positive increments have a median of 27 counts and a maximum of 60. For example, the first opening includes 2055, 2060, 2079, 2109 and 2145. The old manual controller also uses different units. Its gripper change of 10 percentage points corresponds to about 144 counts.
 
-The two recent eight-count commands moved the encoder by four counts each. A single sixteen-count comparison can distinguish two hypotheses. Twelve measured counts would be consistent with a fixed four-count shortfall. Eight would be consistent with half travel. Neither result alone identifies the physical cause. Keep the three-count pass criterion separate from interpreting this measurement.
+The two eight-count commands moved the encoder by four counts each. The subsequent sixteen-count comparison stopped with a readback mismatch. The terminal output did not include opening samples. Its final torque-off message confirms cleanup. Use `.\teach.bat --last-check` to read the last saved comparison locally without issuing another command to the motors.
 
 For sorting, reuse raw LeRobot position commands and measured feedback. Calibrate useful jaw openings against the physical pieces before judging grasp accuracy in millimetres. The old script can expand limits and write calibration, and the old pickup path has no verified relationship to the current box. Avoid running it on the present setup.

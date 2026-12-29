@@ -1,5 +1,6 @@
 """Check the SO-101 through LeRobot. Read-only unless a powered gripper test is selected."""
 import argparse
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -17,7 +18,22 @@ GRIPPER_REGISTERS = (
 )
 
 
-def inspect_follower(robot, report, *, powered=False, compare=False):
+def make_follower(port, report):
+    try:
+        report["lerobot"] = version("lerobot")
+    except PackageNotFoundError:
+        # The original desktop setup may load a source checkout directly.
+        import lerobot
+        report["lerobot"] = getattr(lerobot, "__version__", "source checkout")
+    from lerobot.robots.so_follower import SOFollower, SOFollowerRobotConfig
+
+    print("LeRobot", report["lerobot"], report["mode"], "on", port)
+    return SOFollower(SOFollowerRobotConfig(
+        port=port, id=ROBOT_ID, cameras={}, disable_torque_on_disconnect=False))
+
+
+@contextmanager
+def follower_bus(robot):
     # Use only the bus. robot.connect() would also configure the motors.
     bus = robot.bus
     if set(bus.motors) != set(JOINTS):
@@ -26,13 +42,18 @@ def inspect_follower(robot, report, *, powered=False, compare=False):
         raise ValueError("Active LeRobot calibration missing or incomplete. Leave it unchanged.")
     try:
         bus.connect()
+        yield bus
+    finally:
+        if bus.is_connected:
+            bus.disconnect(disable_torque=False)
+
+
+def inspect_follower(robot, report, *, powered=False, compare=False):
+    with follower_bus(robot):
         read_follower(robot, report)
         if powered:
             from lerobot_gripper import run_test
             run_test(robot, report, read_follower, compare=compare)
-    finally:
-        if bus.is_connected:
-            bus.disconnect(disable_torque=False)
 
 
 def read_follower(robot, report):
@@ -111,17 +132,7 @@ def main():
                   python=sys.version.split()[0], passed=False)
     with path.open("x", encoding="utf-8") as file:
         try:
-            try:
-                report["lerobot"] = version("lerobot")
-            except PackageNotFoundError:
-                # The original desktop setup may load a source checkout directly.
-                import lerobot
-                report["lerobot"] = getattr(lerobot, "__version__", "source checkout")
-            from lerobot.robots.so_follower import SOFollower, SOFollowerRobotConfig
-
-            print("LeRobot", report["lerobot"], report["mode"], "on", args.port)
-            robot = SOFollower(SOFollowerRobotConfig(
-                port=args.port, id=ROBOT_ID, cameras={}, disable_torque_on_disconnect=False))
+            robot = make_follower(args.port, report)
             inspect_follower(robot, report, powered=powered, compare=args.compare_gripper)
             report["passed"] = True
             if powered:

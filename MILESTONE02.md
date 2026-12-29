@@ -1,6 +1,44 @@
-# Milestone 02 · SO-101 follower checks
+# Milestone 02 · Teach the SO-101 a route by hand
 
-## Current step · Check the existing LeRobot installation
+Use the follower as a six-joint recorder, as in the [October pickup](docs/pickup-replay-review.md). This first pass records an empty approach to a pickup point and the fixed box. It sends no motor commands, changes no settings and has no powered replay. The motors will not hold the arm or grip an object.
+
+## On the Windows desktop
+
+1. Close all other arm controllers. Keep the base clamped, arm in its stable supported resting position and jaws empty. Clear the route. Use the usual servo supply and confirmed COM3 adapter. Keep the power disconnect accessible.
+2. In the repo's PowerShell terminal run
+
+   ```powershell
+   git pull --ff-only
+   .\teach.bat
+   ```
+
+3. The launcher uses the existing Miniforge LeRobot environment. It prints the latest saved comparison if available, then reads all six joints and checks calibration. Leave the arm still. Press Enter at the start prompt and wait for **RECORDING**. If it stops or reports torque enabled, leave the arm supported and do not guide it.
+4. Pause for two seconds at rest. Support the weight of the links as you slowly guide the empty gripper above one reachable grid dot. Pause for two seconds. Lift clear of obstructions and guide it above the center of the fixed box opening, clear of the rim and flaps. Pause for two seconds. Remember the dot you chose. Leave the jaw alone.
+5. Return to supported rest, wait two seconds and press Enter to finish. There is a 90-second recording limit. Keep fingers out of joints and jaws. Stop at any resistance or cable tension. Never force the arm to reach the box. If motion or torque is unexpected, cut motor power with the arm supported. Ctrl+C cancels recording only.
+
+Use `.\teach.bat --port COM4` only if COM4 is the confirmed follower adapter. If the launcher cannot find Miniforge, activate the existing LeRobot environment and use `python teach.py`.
+
+## What to share
+
+Send the comparison lines and route summary, or the resulting `outputs\routes\route-*.json` with the chosen dot noted separately. Incomplete recordings are marked as such. A completed recording means the operator stopped capture and the data could be read. It does not certify a safe path or a successful grasp.
+
+The recorder requests raw positions at 20 Hz and checks torque and servo status at each sample. Serial reads can block. The software cannot prevent another controller from energizing motors. The review flags gaps over 150 ms, little arm travel, missing start or end pauses and fewer than two intermediate pauses. It estimates pauses from a second or more of arm readings within 12 counts of a reference pose. A pause cannot identify the box or a grid dot by itself.
+
+## Offline commands
+
+These commands do not connect to the arm. Substitute your saved filename for the example.
+
+```powershell
+.\teach.bat --last-check
+.\teach.bat --review .\outputs\routes\route-YYYYMMDD-HHMMSS-ffffff.json
+```
+
+The first command compares the last recorded sample from the previous +16 test with its expected torque, limit and goal. The final torque-off message describes cleanup. Earlier +8 tests logged torque enabled during opening. Leave the limit and calibration unchanged. Powered motion remains unverified.
+
+<details>
+<summary>Historical diagnostics only · skip these during hand-guided recording</summary>
+
+## Original LeRobot inspection
 
 Support the arm so it cannot sag, keep clear of the gripper and close other programs using the CH343 adapter. With the usual servo supply connected and the adapter confirmed on COM3, run `.\check_lerobot.bat` in PowerShell from this repository. To specify a different confirmed adapter, pass `--port COM4` with the actual port.
 
@@ -146,3 +184,5 @@ After confirmation the tool reads all joints again and checks that ID 6 stays at
 ## Development
 
 `requirements.txt` includes both camera and arm dependencies for the full test suite. The batch launchers install their own subset. Run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The arm tests use the Feetech SDK with emulated serial responses and never open a hardware port.
+
+</details>
