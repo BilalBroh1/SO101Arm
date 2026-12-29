@@ -50,3 +50,11 @@ Calibration needs at least 75 of 180 dots, including four or more on each extrem
 - **DEG** is clockwise in the board view. At 0° a cube edge runs along X or a triangle points toward the wall. Rotations repeat every 90° or 120° respectively. A cylinder has no preferred rotation.
 - **FIT** measures silhouette overlap from 0 to 1. The report's gap is the lead over the next best shape. Weak or ambiguous matches appear as unknown and cannot be selected. Mint outlines and asterisks mark filter matches. Shadows, partial occlusion, touching pieces or similar-coloured objects can cause misses and false positives.
 - The ZIP includes raw overhead, optional wrist, dashboard and JSON report. For a valid grid it also includes the rectified board, colour mask and annotated view. Nothing is uploaded. Board coordinates still need independent physical validation and a board-to-robot transform before use in any future motion system.
+
+## Send captures to GitHub
+
+After pressing **S** for the empty, five-piece and shuffled scenes, quit with **Q**. Check the ZIP images for private details, then double-click **upload_tests.bat**. Press Enter for the latest three available captures or enter specific file numbers. Check the filenames and type **UPLOAD** to commit the selected ZIPs to [tests/milestone1testset1](https://github.com/BilalBroh1/SO101Arm/tree/main/tests/milestone1testset1) on main. The ZIPs include full camera frames and will be visible in Git history to anyone with repository access.
+
+This uses Git for Windows, your configured Git author and GitHub write access. Sign in through Git if prompted. A temporary clone isolates the upload from your own staged changes. Existing identical files are skipped. Local captures stay in `outputs`. Use `git pull --ff-only` on main to see the uploaded files locally.
+
+Without Git, [open GitHub's upload page](https://github.com/BilalBroh1/SO101Arm/upload/main/tests/milestone1testset1), drag in the selected ZIPs from `outputs` and click **Commit changes**.
