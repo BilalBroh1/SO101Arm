@@ -18,6 +18,9 @@ BODY = JOINTS[:-1]
 CAP = 350
 STEP = 6
 INTERVAL = 0.05
+TRACKING_TOLERANCE = 12
+ELBOW_TRAVEL_LAG = 16
+STEP_TIMEOUT = 0.65
 START = 149
 TURN = 162
 PHASES = (
@@ -156,6 +159,34 @@ def observe(bus, report, goal, stage, start, *, powered=True):
     return distance(row["Present_Position"], goal), any(row["Moving"].values())
 
 
+def elbow_tracking(rows, next_goal):
+    """Allow one more small travel step only with recent, consistent elbow progress."""
+    if next_goal is None or len(rows) < 4:
+        return False
+    recent = rows[-4:]
+    last = recent[-1]
+    if any(r["stage"] != last["stage"] for r in recent) or last["t"] - recent[0]["t"] > 0.25:
+        return False
+    goal, pos = last["goal"], last["Present_Position"]
+    joint = "elbow_flex"
+    lag = goal[joint] - pos[joint]
+    if not TRACKING_TOLERANCE < abs(lag) <= ELBOW_TRAVEL_LAG:
+        return False
+    if any(abs(goal[j] - pos[j]) > TRACKING_TOLERANCE for j in BODY if j != joint):
+        return False
+    if distance(goal, next_goal) > STEP or distance(pos, next_goal) > ELBOW_TRAVEL_LAG + STEP:
+        return False
+    direction = 1 if lag > 0 else -1
+    if direction * (next_goal[joint] - goal[joint]) <= 0:
+        return False
+    # Reject a plateau, reversal, repeated command or a few counts of encoder noise.
+    for a, b in zip(recent, recent[1:]):
+        for key in ("goal", "Present_Position"):
+            if direction * (b[key][joint] - a[key][joint]) <= 0:
+                return False
+    return direction * (pos[joint] - recent[0]["Present_Position"][joint]) >= 6
+
+
 def execute(bus, path, report):
     """No online path input or full-route execution. Every goal gets feedback before advancing."""
     origin = path[0]
@@ -167,7 +198,7 @@ def execute(bus, path, report):
         if time.monotonic() - start > 12:
             raise TimeoutError("Trial time exceeded.")
 
-    def follow(goal, stage, settle=False):
+    def follow(goal, stage, next_goal):
         deadline()
         bus.sync_write("Goal_Position", goal, normalize=False)
         since = time.monotonic()
@@ -175,9 +206,14 @@ def execute(bus, path, report):
             time.sleep(INTERVAL)
             error, moving = observe(bus, report, goal, stage, start)
             deadline()
-            if time.monotonic() - since > 0.65:
+            elapsed = time.monotonic() - since
+            report["samples"][-1]["goal_elapsed_s"] = elapsed
+            if elapsed > STEP_TIMEOUT:
                 raise TimeoutError(f"Tracking timeout at {stage}.")
-            if error <= 12 and (not settle or not moving):
+            if error <= TRACKING_TOLERANCE and (next_goal is not None or not moving):
+                return
+            if elbow_tracking(report["samples"], next_goal):
+                report["samples"][-1]["continued_with_elbow_lag"] = True
                 return
 
     try:
@@ -199,11 +235,11 @@ def execute(bus, path, report):
         error, moving = observe(bus, report, origin, "hold", start)
         if error > 12 or moving:
             raise RuntimeError("Unstable startup hold.")
-        for goal in path[1:]:
-            follow(goal, "out", goal == path[-1])
+        for i in range(1, len(path)):
+            follow(path[i], "out", path[i + 1] if i + 1 < len(path) else None)
         report["turn"] = report["samples"][-1]["Present_Position"]
-        for goal in reversed(path[:-1]):
-            follow(goal, "back", goal == origin)
+        for i in range(len(path) - 2, -1, -1):
+            follow(path[i], "back", path[i - 1] if i else None)
     finally:
         release(bus, report)
 
@@ -235,13 +271,76 @@ def run(robot, data, report, trial):
             print(f"{j} measured turn {excursion:+d}, return offset {offset:+d} counts")
 
 
+def summarize_trial(report):
+    """Explain a saved trial using only its recorded feedback, including older reports."""
+    confirmed = report.get("confirmed", {})
+    print(report.get("error") or ("Completed" if report.get("passed") else "Incomplete"))
+    print("Torque off verified at exit =", confirmed.get("off_verified", "unknown"))
+    rows = confirmed.get("samples", [])
+    if not rows or rows[-1].get("stage") not in ("out", "back") or "t" not in rows[-1]:
+        print("No complete final travel reading available.")
+        return
+    last = rows[-1]
+    stage, goal = last["stage"], last["goal"]
+    first = len(rows) - 1
+    while first and rows[first - 1]["stage"] == stage and rows[first - 1]["goal"] == goal:
+        first -= 1
+    readings = rows[first:]
+    n = sum(row["stage"] == stage and row["goal"] != rows[i - 1]["goal"]
+            for i, row in enumerate(rows) if i > 0)
+    print(f"{stage} goal #{n}, {len(readings)} readings over "
+          f'{last["t"] - rows[first]["t"]:.3f} s from first to last reading')
+    continued = sum(bool(row.get("continued_with_elbow_lag")) for row in rows)
+    if continued:
+        print("Steps taken with measured elbow progress above 12 counts of lag", continued)
+    print("Encoder counts   start  goal  actual  moved  goal-actual  moving")
+    start = confirmed["readings"]["Present_Position"]
+    errors = {}
+    for j in BODY:
+        pos = last["Present_Position"][j]
+        errors[j] = goal[j] - pos
+        print(f"{j:15} {start[j]:5} {goal[j]:5} {pos:7} {pos-start[j]:+6} "
+              f'{errors[j]:+12} {last["Moving"][j]:7}')
+    if not report.get("error", "").startswith("TimeoutError: Tracking timeout"):
+        return
+    behind = [j for j in BODY if abs(errors[j]) > TRACKING_TOLERANCE]
+    if behind:
+        print("Outside 12 counts at last reading")
+        for j in behind:
+            positions = [row["Present_Position"][j] for row in readings]
+            print(j, "last readings", positions[-12:])
+    elif any(last["Moving"].values()):
+        print("Final positions within 12 counts. Moving flag still set at deadline.")
+    else:
+        print("Final positions within 12 counts. Deadline checked before accepting feedback.")
+
+
+def last_trial(folder):
+    for path in sorted(folder.glob("trial-*.json"), reverse=True):
+        try:
+            report = json.loads(path.read_text(encoding="utf-8-sig"))
+            if report.get("mode") != "short-trial":
+                continue
+            print("Offline trial review", path.name)
+            summarize_trial(report)
+            return 0
+        except (OSError, ValueError, KeyError, AttributeError, TypeError) as exc:
+            print(f"Cannot review {path.name} ({exc}).")
+            return 1
+    print("No short trial found in", folder)
+    return 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--last-trial", action="store_true", help="Review the last powered trial offline.")
     modes.add_argument("--check", action="store_true", help="Read-only live start check.")
     modes.add_argument("--trial", action="store_true", help="Operator-confirmed short powered departure and return.")
     parser.add_argument("--port")
     args = parser.parse_args()
+    if args.last_trial:
+        return last_trial(OUTPUTS / "routes")
     if (args.check or args.trial) and not args.port:
         parser.error("Specify the confirmed port with --port.")
     data = load_route()
@@ -267,6 +366,8 @@ def main():
                 print("Arm torque verified off.")
             json.dump(report, stream, indent=2)
             print("Report", file)
+    if args.trial and report.get("error", "").startswith("TimeoutError: Tracking timeout"):
+        summarize_trial(report)
     return 0 if report["passed"] else 1
 
 

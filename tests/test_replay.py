@@ -2,6 +2,8 @@
 from contextlib import redirect_stdout
 import io
 import json
+from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -164,6 +166,110 @@ class ReplayTests(unittest.TestCase):
                 self.assertEqual(self.bus.writes[-1], ("Torque_Enable", dict.fromkeys(replay.BODY, 0)))
                 if fault in ("no_enable", "lost_preload", "ignored_limit"):
                     self.assertEqual(sum(k == "Goal_Position" for k, _ in self.bus.writes), 1)
+
+    def test_offline_trial_review_old_report_and_later_read_only_check(self):
+        self.bus.fault = "stall"
+        with self.assertRaises(TimeoutError) as error:
+            self.run_trial()
+        self.report.update(mode="short-trial", error=f"TimeoutError: {error.exception}")
+        rows = self.report["confirmed"]["samples"]
+        self.assertGreater(rows[-1]["goal_elapsed_s"], replay.STEP_TIMEOUT)
+        for row in rows:
+            row.pop("goal_elapsed_s", None)
+        with tempfile.TemporaryDirectory() as folder:
+            routes = Path(folder) / "routes"
+            routes.mkdir()
+            (routes / "trial-1.json").write_text(json.dumps(self.report))
+            (routes / "trial-2.json").write_text(json.dumps({"mode": "start-check"}))
+            output = io.StringIO()
+            with patch("sys.argv", ["replay.py", "--last-trial"]), \
+                    patch.object(replay, "OUTPUTS", Path(folder)), \
+                    patch("replay.load_route") as load, patch("replay.make_follower") as make, \
+                    redirect_stdout(output):
+                self.assertEqual(replay.main(), 0)
+                load.assert_not_called()
+                make.assert_not_called()
+            text = output.getvalue()
+            self.assertIn("trial-1.json", text)
+            self.assertIn("out goal #8", text)
+            self.assertIn("shoulder_lift last readings", text)
+            self.assertIn("elbow_flex last readings", text)
+            self.assertIn("Torque off verified at exit = True", text)
+
+    def test_review_partial_and_late_feedback(self):
+        self.run_trial()
+        self.report["error"] = "TimeoutError: Tracking timeout at back."
+        rows = self.report["confirmed"]["samples"]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            replay.summarize_trial(self.report)
+            rows[-1]["Moving"]["wrist_roll"] = 1
+            replay.summarize_trial(self.report)
+            rows.append({"stage": "back"})
+            replay.summarize_trial(self.report)
+        self.assertIn("Deadline checked before accepting feedback", output.getvalue())
+        self.assertIn("Moving flag still set", output.getvalue())
+        self.assertIn("No complete final travel reading", output.getvalue())
+
+    def test_review_no_trial(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(replay.last_trial(Path(folder)), 1)
+
+    def test_december_feedback_stops_qualifying_as_soon_as_elbow_stops(self):
+        # Last four distinct goals from trial-20261229-144309-175911.
+        path = replay.trial_path(self.data["samples"], self.data["samples"][-1], self.data["reference"])
+        rows = []
+        for i, (t, shoulder, elbow) in enumerate([
+                (0.532, 841, 3140), (0.594, 845, 3135),
+                (0.657, 848, 3132), (0.719, 852, 3131)], 7):
+            rows.append(dict(t=t, stage="out", goal=path[i],
+                             Present_Position=dict(path[i], shoulder_lift=shoulder, elbow_flex=elbow)))
+        self.assertEqual(path[10]["elbow_flex"], 3115)
+        self.assertTrue(replay.elbow_tracking(rows, path[11]))
+        self.assertFalse(replay.elbow_tracking(rows, None))
+        self.assertFalse(replay.elbow_tracking(rows, path[9]))
+        self.assertFalse(replay.elbow_tracking(rows, path[12]))
+        self.assertFalse(replay.elbow_tracking(rows + [dict(rows[-1], t=0.782)], path[11]))
+        self.assertFalse(replay.elbow_tracking([dict(rows[0], t=0.4)] + rows[1:], path[11]))
+        for j, v in [("shoulder_lift", 846), ("wrist_roll", 2010), ("elbow_flex", 3132)]:
+            changed = dict(rows[-1], Present_Position={**rows[-1]["Present_Position"], j: v})
+            self.assertFalse(replay.elbow_tracking(rows[:-1] + [changed], path[11]))
+        for positions in [(3131, 3130, 3132, 3131), (3134, 3133, 3132, 3131),
+                          (3140, 3135, 3131, 3131), (3141, 3136, 3133, 3132)]:
+            changed = [dict(row, Present_Position=dict(row["Present_Position"], elbow_flex=x))
+                       for row, x in zip(rows, positions)]
+            self.assertFalse(replay.elbow_tracking(changed, path[11]))
+
+    def simulate_december(self, freeze):
+        # Only the first ten outbound readings are from hardware. The continuation is synthetic.
+        feedback = iter([(836, 3142)] * 6 + [(841, 3140), (845, 3135), (848, 3132), (852, 3131)])
+        write = self.bus.sync_write
+        def respond(register, values, *, normalize):
+            write(register, values, normalize=normalize)
+            if self.bus.energized and register == "Goal_Position":
+                pair = next(feedback, None)
+                if pair:
+                    self.bus.motors["shoulder_lift"]["position"] = pair[0]
+                    self.bus.motors["elbow_flex"]["position"] = pair[1]
+                elif freeze:
+                    self.bus.motors["elbow_flex"]["position"] = 3131
+        self.bus.sync_write = respond
+
+    def test_feedback_can_catch_up(self):
+        self.simulate_december(False)
+        self.run_trial()
+        rows = self.report["confirmed"]["samples"]
+        self.assertEqual([r["goal"]["elbow_flex"] for r in rows
+                          if r.get("continued_with_elbow_lag")], [3115])
+        self.assertEqual(rows[-1]["stage"], "back")
+        self.assertTrue(self.report["confirmed"]["off_verified"])
+
+    def test_one_more_step_only_if_elbow_then_freezes(self):
+        self.simulate_december(True)
+        with self.assertRaisesRegex(TimeoutError, "Tracking timeout"):
+            self.run_trial()
+        self.assertEqual(self.report["confirmed"]["samples"][-1]["goal"]["elbow_flex"], 3110)
+        self.assertTrue(self.report["confirmed"]["off_verified"])
 
     def test_stuck_enable_warns(self):
         self.bus.fault = "stuck"

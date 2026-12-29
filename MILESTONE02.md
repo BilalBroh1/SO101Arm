@@ -22,6 +22,18 @@ git pull --ff-only
 
 The default preview works offline. It skips most initial idle time, keeps both parts of the dot hover and interpolates the original joint positions in steps of at most six encoder counts per 50 ms. It reports 60.2 seconds of planned motion. The shoulder still passes within 18 counts of its calibrated minimum during the return. The full route is **offline only**. No collision or load simulation is included.
 
+## Review a stopped trial without moving the arm
+
+Run `.\replay.bat --last-trial` in PowerShell. The command reads the newest short trial in `outputs\routes` and skips later read-only checks. It works with the original trial reports and never opens the serial port. Share the printed table or the named JSON. Leave the arm supported and avoid repeating a failed trial or raising limits while diagnosing it.
+
+The table uses encoder counts. **Moved** compares the last measured position with the starting position. **Goal-actual** is the remaining signed position error. A tracking timeout is a 0.65 second deadline for one step. At turnaround and final rest, all five body joints must come within 12 counts and the moving flags must clear. At intermediate points the same 12-count position tolerance applies, with one elbow exception described below. A sample can arrive after the deadline even if it shows a small error. The time between the first and last readings excludes the wait before the first reading. The final torque-off check happens after these samples.
+
+### Why the first trial stopped
+
+In the December 29 trial the shoulder reached 855 against 859. The elbow moved from 3142 to 3131 and stayed there against a target of 3115. At the tenth outbound step it missed the intermediate tolerance by four counts. The log shows enabled torque and no servo status fault. It cannot establish the cause of the lag.
+
+The revised controller can continue one intermediate step at a time with 13–16 counts of elbow lag if the last three changes in both feedback and commands have all been in the intended direction, spanning at least six measured counts in at most 250 ms. The next elbow goal must continue in that direction. All other joints must be within 12 counts, the commanded increment stays at six counts or less and the next goal must be within 22 counts of the latest readings. The exception does not apply to a plateau, a reversal, or either endpoint. The 24-count immediate stop, 0.65 second timeout and torque caps remain in place. The change has only been tested offline.
+
 ## Optional short powered trial
 
 This trial is limited to the beginning of the departure from rest. It anchors the recorded shoulder lift and elbow changes to the current rest pose, then reverses them. The maximum requested changes are +103 and −94 counts (about 9° and 8°). Pan, wrist flex and wrist roll hold their measured positions. The program sends **no writes to the gripper**.
