@@ -20,6 +20,7 @@ class SerialBus:
         self.closed = False
         self.stall = False
         self.drop = None
+        self.auto_enable_on = None
         for motor in range(1, 7):
             data = self.memory[motor] = bytearray(86)
             data[3:6] = bytes([9, 3, motor])  # 777, id
@@ -54,6 +55,8 @@ class SerialBus:
             value = bytes(packet[6:-1])
             self.tx.append((motor, address, int.from_bytes(value, "little")))
             data[address:address+len(value)] = value
+            if address == self.auto_enable_on:
+                data[40] = 1
             if data[40] and address == 42 and not self.stall:
                 data[56:58] = value
             if self.tx[-1] == self.drop:
@@ -76,6 +79,8 @@ class TestArm(unittest.TestCase):
                                         for i, name in enumerate(JOINTS, 1)}))
         self.report = {}
         self.open_delta = 60
+        # An earlier controller left a goal at the hand-opened position.
+        self.bus.memory[6][42:44] = (2048 + self.open_delta).to_bytes(2, "little")
         self.accept = True
         for mock in [patch("serial.Serial", return_value=self.bus),
                      patch("sys.stdin.isatty", return_value=True),
@@ -85,6 +90,8 @@ class TestArm(unittest.TestCase):
             self.addCleanup(mock.stop)
 
     def operator(self, prompt):
+        if "PROBE 6" in prompt:
+            return "PROBE 6" if self.accept else ""
         if "CHECK" in prompt:
             pos = int.from_bytes(self.bus.memory[6][56:58], "little")
             self.bus.memory[6][56:58] = (pos+self.open_delta).to_bytes(2, "little")
@@ -142,7 +149,63 @@ class TestArm(unittest.TestCase):
         self.execute()
         self.assertEqual(self.bus.tx, [(6, 48, 150), (6, 42, 2108), (6, 40, 1)]
                          + [(6, 42, 2108+i) for i in range(5, 31, 5)]
-                         + [(6, 40, 0), (6, 48, 500)])
+                         + [(6, 40, 0)])
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_probe_only_holds_then_releases(self):
+        jaw = self.bus.memory[6]
+        jaw[42:44] = (2049).to_bytes(2, "little")
+        self.execute("probe-gripper")
+        self.assertEqual(self.bus.tx, [(6, 48, 150), (6, 42, 2048), (6, 40, 0)])
+        movement = self.report["movement"]
+        self.assertEqual(movement["start"], movement["target"])
+        self.assertEqual([s["stage"] for s in movement["samples"]],
+                         ["set_limit", "hold_current_position"])
+        self.assertTrue(movement["torque_off_verified"])
+
+    def test_probe_cancel_stale_target_and_powered_jaw(self):
+        jaw = self.bus.memory[6]
+        self.accept = False
+        with self.assertRaisesRegex(ArmError, "Cancelled"):
+            self.execute("probe-gripper")
+        self.accept = True
+        jaw[42:44] = b"\x00\x00"
+        for mode in ("probe-gripper", "test-gripper"):
+            with self.assertRaisesRegex(ArmError, "Stored goal"):
+                self.execute(mode)
+        jaw[40] = 1
+        with self.assertRaisesRegex(ArmError, "Torque already on"):
+            self.execute("probe-gripper")
+        self.assertFalse(self.bus.tx)
+
+    def test_setup_auto_enable_stops_at_first_affected_write(self):
+        for mode in ("probe-gripper", "test-gripper"):
+            for register, stage in [(48, "set_limit"), (42, "hold_current_position")]:
+                with self.subTest(mode=mode, register=register):
+                    self.bus = SerialBus()
+                    self.bus.auto_enable_on = register
+                    jaw = self.bus.memory[6]
+                    jaw[42:44] = (2165).to_bytes(2, "little")
+                    jaw[56:58] = (2165 if mode == "probe-gripper" else 2105).to_bytes(2, "little")
+                    with patch("serial.Serial", return_value=self.bus), self.assertRaisesRegex(ArmError, stage):
+                        self.execute(mode)
+                    writes = [(6, 48, 150)]
+                    if register == 42:
+                        writes.append((6, 42, 2165))
+                    self.assertEqual(self.bus.tx, writes + [(6, 40, 0)])
+                    movement = self.report["movement"]
+                    self.assertEqual(movement["samples"][-1]["torque"], 1)
+                    self.assertEqual(movement["samples"][-1]["stage"], stage)
+                    self.assertTrue(movement["torque_off_verified"])
+                    self.assertEqual(jaw[40], 0)
+
+    def test_probe_respects_lower_limit_and_lost_goal_ack(self):
+        self.bus.memory[6][48:50] = (100).to_bytes(2, "little")
+        self.bus.auto_enable_on = 42
+        self.bus.drop = (6, 42, 2048)
+        with self.assertRaises(ArmError):
+            self.execute("probe-gripper")
+        self.assertEqual(self.bus.tx, [(6, 42, 2048), (6, 40, 0)])
         self.assertTrue(self.report["movement"]["torque_off_verified"])
 
     def test_stall_and_lost_enable_ack_release(self):
@@ -158,7 +221,7 @@ class TestArm(unittest.TestCase):
                     with self.assertRaises(ArmError):
                         self.execute()
                 self.assertEqual(self.bus.memory[6][40], 0)
-                self.assertEqual(self.bus.tx[-2:], [(6, 40, 0), (6, 48, 500)])
+                self.assertEqual(self.bus.tx[-1], (6, 40, 0))
                 self.assertTrue(self.bus.closed)
 
     def test_lost_release_ack_does_not_raise_torque_limit(self):

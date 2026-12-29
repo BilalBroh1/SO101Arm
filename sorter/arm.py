@@ -113,7 +113,7 @@ class Follower:
                 continue
         raise ArmError("GRIPPER TORQUE UNKNOWN. Keep clear and disconnect servo power.")
 
-    def test_gripper(self, calibration, baseline, report):
+    def test_gripper(self, calibration, baseline, report, *, probe=False):
         """Re-check after operator consent. Positive counts open the stock jaw."""
         fresh = inspect(self, calibration)
         report["preflight"] = fresh
@@ -121,41 +121,57 @@ class Follower:
         for joint in JOINTS:
             if abs(fresh[joint]["position"] - baseline[joint]["position"]) > 3:
                 raise ArmError(f"{joint} changed after the prompt. Run the check again.")
-        start = fresh["gripper"]["position"]
+        jaw = fresh["gripper"]
+        start = jaw["position"]
+        target = start if probe else start + EXCURSION
         limits = calibration["gripper"]
-        if not limits["range_min"] + 10 <= start <= limits["range_max"] - EXCURSION - 15:
+        if start < limits["range_min"] + 10 or target > limits["range_max"] - 15:
             raise ArmError("Gripper too close to an end stop. No movement command sent.")
-        original_limit = fresh["gripper"]["torque_limit"]
-        cap = min(original_limit, TEST_LIMIT)
-        report.update(start=start, target=start+EXCURSION, samples=[], torque_off_verified=False)
+        cap = min(jaw["torque_limit"], TEST_LIMIT)
+        report.update(start=start, target=target, samples=[])
+        # Either setup write could energize the motor. Never change the limit
+        # with a stale target, even if the previous controller left a zero goal.
+        if cap != jaw["torque_limit"] and abs(jaw["goal"] - start) > 2:
+            raise ArmError(f"Stored goal {jaw['goal']} differs from position {start}. "
+                           "No writes sent. Leave the jaw alone and share the report.")
+        report["torque_off_verified"] = False
         try:
-            self._write_gripper(LIMIT, cap)
+            if cap != jaw["torque_limit"]:
+                report["stage"] = "set_limit"
+                self._write_gripper(LIMIT, cap)
+                self._verify_gripper(calibration, jaw["goal"], cap, 0, 2, report,
+                                     expected_position=start)
+            report["stage"] = "hold_current_position"
             self._write_gripper(GOAL, start)
             self._verify_gripper(calibration, start, cap, 0, 2, report)
+            if probe:
+                return
+            report["stage"] = "enable"
             self._write_gripper(TORQUE, 1)
             self._verify_gripper(calibration, start, cap, 1, 3, report)
+            report["stage"] = "open"
             for delta in range(5, EXCURSION+1, 5):
                 self._write_gripper(GOAL, start+delta)
                 time.sleep(0.12)
                 self._verify_gripper(calibration, start+delta, cap, 1, 8, report)
         finally:
-            # Never command a return movement on error. Restore the original
-            # volatile limit only once the jaw has been confirmed unpowered.
+            # LIMIT itself is under investigation. Make torque-off the last
+            # write, including on an exception or a lost acknowledgement.
             self._release(report)
-            self._write_gripper(LIMIT, original_limit)
-            if int.from_bytes(self._read(GRIPPER_ID, LIMIT, 2), "little") != original_limit:
-                raise ArmError("Torque off, but could not verify the original gripper limit")
 
-    def _verify_gripper(self, calibration, goal, cap, torque, tolerance, report):
+    def _verify_gripper(self, calibration, goal, cap, torque, tolerance, report,
+                        *, expected_position=None):
         state = self.sample(GRIPPER_ID)
+        state["stage"] = report["stage"]
         report["samples"].append(state)
         issues = check_state(state, GRIPPER_ID, calibration["gripper"], torque)
         if state["goal"] != goal or state["torque_limit"] != cap:
             issues.append("goal or torque limit readback differs")
-        if abs(state["position"] - goal) > tolerance:
+        expected = goal if expected_position is None else expected_position
+        if abs(state["position"] - expected) > tolerance:
             issues.append("gripper tracking error")
         if issues:
-            raise ArmError(", ".join(issues))
+            raise ArmError(f"{report['stage']} (torque={state['torque']}): " + ", ".join(issues))
 
 
 def check_state(row, motor, expected, torque=0):
@@ -199,5 +215,8 @@ def inspect(bus, calibration):
 
 
 def require_ready(rows):
+    if any(row.get("torque") for row in rows.values()):
+        raise ArmError("Torque already on. Keep clear, ensure the arm is supported "
+                       "and disconnect motor power. No writes sent.")
     if any(rows[j]["issues"] for j in JOINTS):
         raise ArmError("Preflight blocked. Check the six servo readings and calibration.")

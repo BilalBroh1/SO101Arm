@@ -41,13 +41,32 @@ If your active file lives elsewhere, pass its path with `--calibration "C:\path\
 
 After reviewing a passing check, run `.\arm.bat verify-gripper --port COM3`. This mode also sends only reads. Wait for the prompt confirming torque is off. Gently open the free jaw a few degrees by hand, release it, move clear and type `CHECK`. Stop if there is resistance. The expected change is +20 to +250 counts on ID 6 and at most 8 counts on every other joint. This checks the physical mapping and direction before a motor command.
 
-## 4. Optional powered gripper test
+## 4. Check gripper setup after an unexpected torque reading
 
-Only proceed after the previous checks pass. Keep the arm mechanically supported, with the jaw free to open, empty and away from hands, cables and objects. Ensure you can cut motor power immediately without reaching into the mechanism. If the arm shifts, motion is unexpected or the program stops responding, **disconnect motor power immediately**. Ctrl+C requests software cleanup and cannot guarantee a stop after a communication failure.
+**Pause the opening test.** The first powered report showed torque on after two writes. It verified torque off before restoring the old limit, with no subsequent torque reading. Treat the jaw as potentially powered.
 
-Run `.\arm.bat test-gripper --port COM3` in an interactive terminal. It repeats the read-only and hand-guided checks. When prompted, type `OPEN 6` only after the area is clear. Press Enter without typing to cancel. The software rechecks all six joints and blocks movement on drift or insufficient end-stop clearance.
+Keep the base clamped, the links mechanically supported and the empty jaws clear of cables, fingers and objects. Close other controllers. Keep the motor power disconnect within reach outside the mechanism. **Cut motor power immediately if the arm shifts, the jaw moves unexpectedly, the program hangs or torque off cannot be confirmed.** Ctrl+C alone cannot guarantee a stop.
 
-The powered sequence only addresses ID 6. It caps the volatile torque command at 150/1000 or the existing lower value, preloads the current position, checks readback and enables gripper torque. It requests six increments of five counts, about 2.6 motor degrees total. This is not a guaranteed force or physical travel limit. Each step checks position, operating state and tracking. The tool attempts to turn gripper torque off on success, error or interruption, then restores the previous volatile torque limit only after verifying torque off. It never commands a closing return or powers the other five joints. If torque off cannot be confirmed, keep clear and cut motor power. Do not retry a jam or increase torque to force a pass.
+From the Windows repository folder run
+
+```powershell
+git pull --ff-only
+.\arm.bat probe-gripper --port COM3
+```
+
+Stop if the pull fails. Leave the jaw where it is. The probe first reads all six joints. If it reports torque already on, keep clear and disconnect motor power with the arm supported. Only type `PROBE 6` when prompted and clear of the arm. Press Enter with no text to cancel.
+
+This is a **powered diagnostic**. It writes only to ID 6 and requests no travel. A setup write may energize the servo. The tool checks all six joints again after confirmation. It will refuse to change the limit if the saved goal differs from the current position by more than two counts, including a stale zero goal. Do not reposition the jaw or override a stop to get past this check.
+
+- `set_limit` lowers the volatile torque limit to 150/1000 if needed and immediately checks the result.
+- `hold_current_position` writes the measured position as the goal and checks again. The probe never explicitly enables torque or requests an opening.
+- Unexpected torque stops the sequence. After any setup write, the tool attempts to disable torque and verify it by reading back register 40. It leaves the reduced limit in place because writing the limit again could reactivate torque. Calibration and persistent settings stay unchanged.
+
+**Stop after one run.** Share the newest `outputs\arm\arm-*.json` in `tests/milestone2testset1/` or attach it in chat, even if the probe stopped early. The report records the last attempted stage and each readback. A passing probe alone does not verify powered movement.
+
+## 5. Optional opening test after setup review
+
+Wait until the setup report has been reviewed and any unexpected torque is resolved. With the same precautions, `.\arm.bat test-gripper --port COM3` repeats the hand-guided check and requires `OPEN 6` to authorize movement. It performs the same setup checks and stops on unexpected torque. Only then does it enable ID 6 and request six increments of five counts, about 2.6 motor degrees total. Actual force and travel can vary. The tool checks each step, commands no closing return and uses the same torque-off procedure as the probe. Never increase torque to force a pass.
 
 ## Development
 

@@ -45,6 +45,15 @@ def run(args, report):
         print("All six calibration records agree with the servos. All torque is off.")
         if args.mode == "check":
             return
+        if args.mode == "probe-gripper":
+            confirm("ID 6 setup probe. Leave the jaw where it is. Torque may turn on.\n"
+                    "Secure the arm, empty the jaws and keep fingers and cables clear.\n"
+                    "Be ready to disconnect motor power immediately. No opening requested.",
+                    "PROBE 6")
+            report["movement"] = {}
+            bus.test_gripper(calibration, initial, report["movement"], probe=True)
+            print("Setup checks passed. No opening requested. Stop here and share the report.")
+            return
         confirm("Keep the arm supported. Gently open the unpowered jaw a few degrees by hand.\n"
                 "Do not force it. Release the jaw and move your hands clear.", "CHECK")
         opened = inspect(bus, calibration)
@@ -67,13 +76,13 @@ def run(args, report):
                 "OPEN 6")
         report["movement"] = {}
         bus.test_gripper(calibration, opened, report["movement"])
-        print("Opening tracked. Gripper torque verified off. No return command.")
+        print("Opening tracked. No return command.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", nargs="?", default="check",
-                        choices=("ports", "check", "verify-gripper", "test-gripper"))
+                        choices=("ports", "check", "verify-gripper", "probe-gripper", "test-gripper"))
     parser.add_argument("--port", default="COM3", help="Confirmed follower adapter (default COM3)")
     parser.add_argument("--calibration", type=Path, default=CALIBRATION)
     args = parser.parse_args()
@@ -99,7 +108,9 @@ def main():
             print("Stopped:", report["error"])
         finally:
             movement = report.get("movement", {})
-            if movement.get("torque_off_verified") is False:
+            if movement.get("torque_off_verified"):
+                print("Gripper torque verified off. The tool leaves the torque limit as set.")
+            elif movement.get("torque_off_verified") is False:
                 print("WARNING: torque off unconfirmed. Keep clear and disconnect motor power.")
             json.dump(report, file, indent=2)
             print("Diagnostic report:", path.resolve())
