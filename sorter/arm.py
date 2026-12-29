@@ -1,0 +1,203 @@
+"""SO-101 follower checks. All positions are raw STS3215 encoder counts."""
+import json
+import time
+from pathlib import Path
+
+import scservo_sdk as scs
+
+JOINTS = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll", "gripper")
+GRIPPER_ID = 6
+MODEL = 777
+CALIBRATION = (Path.home() / ".cache/huggingface/lerobot/calibration/robots"
+               / "so_follower/my_so101_follower.json")
+# STS/SMS register addresses from LeRobot's motors/feetech/tables.py.
+TORQUE, GOAL, LIMIT = 40, 42, 48
+EXCURSION = 30
+TEST_LIMIT = 150  # 15% command ceiling, not a measured force limit
+
+
+class ArmError(RuntimeError):
+    pass
+
+
+def load_calibration(path):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or set(data) != set(JOINTS):
+        raise ValueError("Expected a six-joint SO-101 follower calibration")
+    for motor, joint in enumerate(JOINTS, 1):
+        row = data[joint]
+        fields = ("id", "drive_mode", "homing_offset", "range_min", "range_max")
+        if (not isinstance(row, dict) or any(type(row.get(k)) is not int for k in fields)
+                or row["id"] != motor or row["drive_mode"] != 0
+                or abs(row["homing_offset"]) > 2047
+                or not 0 <= row["range_min"] < row["range_max"] <= 4095):
+            raise ValueError(f"Invalid calibration or unexpected ID/direction for {joint}")
+    return data
+
+
+class _Port(scs.PortHandler):
+    # Match LeRobot's extra USB latency allowance and avoid wall-clock jumps.
+    def getCurrentTime(self):
+        return time.monotonic() * 1000
+
+    def setPacketTimeout(self, packet_length):
+        self.setPacketTimeoutMillis(50 + (packet_length + 3) * self.tx_time_per_byte)
+
+
+class Follower:
+    def __init__(self, port):
+        self.port = _Port(port)
+        self.packet = scs.PacketHandler(0)
+
+    def __enter__(self):
+        if not self.port.setBaudRate(1_000_000):
+            raise ArmError("Cannot open the adapter at 1 Mbps")
+        try:
+            self.port.ser.write_timeout = 0.2
+        except OSError:
+            self.port.closePort()
+            raise
+        return self
+
+    def __exit__(self, *args):
+        self.port.closePort()
+
+    def _check(self, motor, address, result, error):
+        if result != scs.COMM_SUCCESS:
+            self.port.is_using = False
+            raise ArmError(f"ID {motor} register {address}: {self.packet.getTxRxResult(result)}")
+        if error:
+            raise ArmError(f"ID {motor} register {address}: servo error {error:#x} "
+                           f"{self.packet.getRxPacketError(error)}")
+
+    def _read(self, motor, address, count):
+        data, result, error = self.packet.readTxRx(self.port, motor, address, count)
+        self._check(motor, address, result, error)
+        if len(data) != count:
+            raise ArmError(f"ID {motor}: incomplete register read")
+        return bytes(data)
+
+    def sample(self, motor):
+        # Read model through mode, then volatile registers through moving.
+        cfg = self._read(motor, 3, 31)
+        state = self._read(motor, TORQUE, 27)
+        offset = int.from_bytes(cfg[28:30], 'little')
+        if offset > 4095:
+            raise ArmError(f"ID {motor}: malformed homing offset")
+        return dict(model=int.from_bytes(cfg[:2], 'little'), id=cfg[2],
+                    range_min=int.from_bytes(cfg[6:8], 'little'),
+                    range_max=int.from_bytes(cfg[8:10], 'little'),
+                    homing_offset=-(offset & 2047) if offset & 2048 else offset,
+                    mode=cfg[30], torque=state[0], goal=int.from_bytes(state[2:4], 'little'),
+                    torque_limit=int.from_bytes(state[8:10], 'little'),
+                    position=int.from_bytes(state[16:18], 'little'),
+                    voltage=state[22]/10, temperature=state[23], status=state[25], moving=state[26])
+
+    def _write_gripper(self, register, value):
+        # Only volatile gripper registers. Never address a body joint or broadcast.
+        width = {TORQUE: 1, GOAL: 2, LIMIT: 2}[register]
+        payload = list(value.to_bytes(width, "little"))
+        result, error = self.packet.writeTxRx(self.port, GRIPPER_ID, register, width, payload)
+        self._check(GRIPPER_ID, register, result, error)
+
+    def _release(self, report):
+        # A missing acknowledgement does not mean a torque command failed.
+        for _ in range(3):
+            try:
+                self.port.is_using = False
+                self._write_gripper(TORQUE, 0)
+                if self._read(GRIPPER_ID, TORQUE, 1) == b'\x00':
+                    report["torque_off_verified"] = True
+                    return
+            except (ArmError, OSError):
+                continue
+        raise ArmError("GRIPPER TORQUE UNKNOWN. Keep clear and disconnect servo power.")
+
+    def test_gripper(self, calibration, baseline, report):
+        """Re-check after operator consent. Positive counts open the stock jaw."""
+        fresh = inspect(self, calibration)
+        report["preflight"] = fresh
+        require_ready(fresh)
+        for joint in JOINTS:
+            if abs(fresh[joint]["position"] - baseline[joint]["position"]) > 3:
+                raise ArmError(f"{joint} changed after the prompt. Run the check again.")
+        start = fresh["gripper"]["position"]
+        limits = calibration["gripper"]
+        if not limits["range_min"] + 10 <= start <= limits["range_max"] - EXCURSION - 15:
+            raise ArmError("Gripper too close to an end stop. No movement command sent.")
+        original_limit = fresh["gripper"]["torque_limit"]
+        cap = min(original_limit, TEST_LIMIT)
+        report.update(start=start, target=start+EXCURSION, samples=[], torque_off_verified=False)
+        try:
+            self._write_gripper(LIMIT, cap)
+            self._write_gripper(GOAL, start)
+            self._verify_gripper(calibration, start, cap, 0, 2, report)
+            self._write_gripper(TORQUE, 1)
+            self._verify_gripper(calibration, start, cap, 1, 3, report)
+            for delta in range(5, EXCURSION+1, 5):
+                self._write_gripper(GOAL, start+delta)
+                time.sleep(0.12)
+                self._verify_gripper(calibration, start+delta, cap, 1, 8, report)
+        finally:
+            # Never command a return movement on error. Restore the original
+            # volatile limit only once the jaw has been confirmed unpowered.
+            self._release(report)
+            self._write_gripper(LIMIT, original_limit)
+            if int.from_bytes(self._read(GRIPPER_ID, LIMIT, 2), "little") != original_limit:
+                raise ArmError("Torque off, but could not verify the original gripper limit")
+
+    def _verify_gripper(self, calibration, goal, cap, torque, tolerance, report):
+        state = self.sample(GRIPPER_ID)
+        report["samples"].append(state)
+        issues = check_state(state, GRIPPER_ID, calibration["gripper"], torque)
+        if state["goal"] != goal or state["torque_limit"] != cap:
+            issues.append("goal or torque limit readback differs")
+        if abs(state["position"] - goal) > tolerance:
+            issues.append("gripper tracking error")
+        if issues:
+            raise ArmError(", ".join(issues))
+
+
+def check_state(row, motor, expected, torque=0):
+    issues = []
+    if row["id"] != motor or row["model"] != MODEL:
+        issues.append("unexpected servo ID or model")
+    if row["mode"] != 0:
+        issues.append("not in position mode")
+    if row["torque"] != torque:
+        issues.append(f"expected torque={torque}")
+    if row["status"] or row["moving"]:
+        issues.append("fault or moving")
+    if not 4.8 <= row["voltage"] <= 6.0:
+        issues.append("outside test supply range 4.8-6.0 V")
+    if not 5 <= row["temperature"] < 50:
+        issues.append("outside test temperature range 5-49 C")
+    if not 0 <= row["range_min"] <= row["position"] <= row["range_max"] <= 4095:
+        issues.append("position outside limits")
+    if expected is None:
+        issues.append("no valid calibration file")
+    else:
+        for key in ("id", "homing_offset", "range_min", "range_max"):
+            if row[key] != expected[key]:
+                issues.append(f"{key}={row[key]} (file {expected[key]})")
+    return issues
+
+
+def inspect(bus, calibration):
+    rows = {}
+    for motor, joint in enumerate(JOINTS, 1):
+        try:
+            row = bus.sample(motor)
+        except (ArmError, OSError) as exc:
+            rows[joint] = {"issues": [str(exc)]}
+            continue
+        row["issues"] = check_state(row, motor, calibration.get(joint))
+        if motor == GRIPPER_ID and not 0 < row["torque_limit"] <= 1000:
+            row["issues"].append("invalid gripper torque limit")
+        rows[joint] = row
+    return rows
+
+
+def require_ready(rows):
+    if any(rows[j]["issues"] for j in JOINTS):
+        raise ArmError("Preflight blocked. Check the six servo readings and calibration.")

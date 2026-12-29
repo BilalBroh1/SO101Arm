@@ -1,6 +1,11 @@
-# SO-101 sorting vision · milestone01
+# SO-101 sorting arm
 
-A live, camera-only preview for the 22 × 28 inch dot board. It estimates the colour, shape, position and rotation of separated pieces. Keep the pieces upright for sorting. The dashboard flags likely sideways cylinders and triangular prisms for manual repositioning. **There is no robot connection or motion control.** Leave the arm parked and supported. No servo power, LeRobot session, GPU or training data is required.
+- **Milestone 02** | [Arm connection, calibration verification and gripper checks](MILESTONE02.md). Start with the read-only port list and inspection. Powered testing is a separate interactive command.
+- **Milestone 01** | Camera dashboard and capture instructions below.
+
+## Milestone 01 · Sorting vision
+
+A live, camera-only preview for the 22 × 28 inch dot board. It estimates the colour, shape, position and rotation of separated pieces. Keep the pieces upright for sorting. The dashboard flags likely sideways cylinders and triangular prisms for manual repositioning. **The camera dashboard never connects to the robot.** Leave the arm parked and supported. No servo power, LeRobot session, GPU or training data is required.
 
 ## Windows 11 quick start
 
