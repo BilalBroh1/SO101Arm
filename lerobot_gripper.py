@@ -5,6 +5,9 @@ import time
 JAW = "gripper"
 STEP = 8
 LIMIT = 150
+TOLERANCE = 3
+OPEN_CHECKS_MS = (0, 60, 120, 180, 240, 300, 360)
+OPEN_TIMEOUT = 0.42  # Software deadline. Serial I/O itself can still block.
 
 
 def read(bus, name):
@@ -25,7 +28,7 @@ def release(bus, report):
     raise RuntimeError("Torque off unconfirmed. Keep clear and disconnect motor power.")
 
 
-def sample(bus, report, goal, limit, torque, *, sent=None, final=False):
+def sample(bus, report, goal, limit, torque, *, sent=None):
     row = {"stage": report["stage"]}
     report["samples"].append(row)
     for register in ("Present_Position", "Torque_Enable", "Torque_Limit", "Goal_Position"):
@@ -40,16 +43,43 @@ def sample(bus, report, goal, limit, torque, *, sent=None, final=False):
     if (row["Status"] or not 48 <= row["Present_Voltage"] <= 60
             or not 5 <= row["Present_Temperature"] < 50):
         raise RuntimeError("Gripper fault, voltage or temperature outside test range.")
-    if row["Moving"] and not (sent is not None and not final and row["Moving"] == 1):
+    if row["Moving"] and not (sent is not None and row["Moving"] == 1):
         raise RuntimeError("Gripper still moving.")
     position = row["Present_Position"]
     if sent is None and abs(position - report["start"]) > 2:
         raise RuntimeError("Gripper shifted during setup.")
-    if sent is not None:
-        if not report["start"] <= position <= goal + 3:
-            raise RuntimeError("Gripper moved backwards or overshot.")
-        if final and abs(position - goal) > 3:
-            raise RuntimeError(f"Opening stopped at {position}, expected {goal}. Do not increase torque.")
+    if sent is not None and not report["start"] <= position <= goal + TOLERANCE:
+        raise RuntimeError("Gripper moved backwards or overshot.")
+    return row
+
+
+def observe_opening(bus, report, cap, sent):
+    """Observe one command. Only allow extra time after measured progress."""
+    goal = report["target"]
+    peak = report["start"]
+    previous_quiet = None
+    unchanged = 0
+    for ms in OPEN_CHECKS_MS:
+        time.sleep(max(0, sent + ms / 1000 - time.monotonic()))
+        if time.monotonic() - sent >= OPEN_TIMEOUT:
+            break
+        row = sample(bus, report, goal, cap, 1, sent=sent)
+        if time.monotonic() - sent >= OPEN_TIMEOUT:
+            break
+        position = row["Present_Position"]
+        if position < peak - 1:
+            raise RuntimeError("Gripper reversed during opening.")
+        unchanged = unchanged + 1 if position <= peak else 0
+        peak = max(peak, position)
+        within = abs(goal - position) <= TOLERANCE
+        quiet = within and not row["Moving"] and row["Present_Velocity"] == 0
+        if ms >= 120:
+            if quiet and previous_quiet is not None and abs(position - previous_quiet) <= 1:
+                return
+            if not within and (peak == report["start"] or unchanged >= 2):
+                raise RuntimeError(f"Opening stopped at {position}, expected {goal}. Do not increase torque.")
+        previous_quiet = position if quiet else None
+    raise RuntimeError(f"Opening did not settle near {goal} in time. Do not increase torque.")
 
 
 def trace(bus, baseline, report):
@@ -98,10 +128,7 @@ def trace(bus, baseline, report):
         report["stage"] = "open"
         target = start + STEP
         bus.sync_write("Goal_Position", {JAW: target}, normalize=False)
-        sent = time.monotonic()
-        for delay in (0, 0.06, 0.12):
-            time.sleep(max(0, sent + delay - time.monotonic()))
-            sample(bus, report, target, cap, 1, sent=sent, final=delay == 0.12)
+        observe_opening(bus, report, cap, time.monotonic())
     finally:
         release(bus, report)
 

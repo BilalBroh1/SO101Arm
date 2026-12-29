@@ -18,7 +18,9 @@ Run `.\check_lerobot.bat --test-gripper --port COM3` once. Leave the jaw in plac
 
 With a zero startup goal and the expected settings, the tool requests a brief hold at the measured position and immediately requests torque off. **This hold can energize the gripper at the existing 500/1000 limit.** It verifies release and position before reducing the volatile limit. It checks the new limit and hold before requesting one opening of eight encoder counts (about 0.7 motor degrees) at 150/1000 or less. The motion may be hard to see. These settings do not guarantee actual travel or force.
 
-The report includes the goal, position, current, load, velocity, voltage and temperature. The tool attempts to verify torque off on exit, leaves any reduced limit in place and sends no closing command. Share the newest JSON even on failure. Do not repeat an unsuccessful test or increase the limit.
+The tool samples the same opening command at approximately 60 ms intervals. If the encoder shows progress, it can keep observing through 360 ms. Success requires two consecutive readings within three counts of the goal, at most one count apart, with zero velocity and the moving flag clear. It stops on no progress, reversal, overshoot or a fault. The software timeout is 420 ms, but a blocked serial call can delay shutdown.
+
+The report includes the goal, position, current, load, velocity, voltage and temperature. The terminal prints the opening samples after cleanup. Each row contains separate register reads. The timestamp is for position. The tool attempts to verify torque off on exit, leaves any reduced limit in place and sends no closing command. Share the output even on failure. Do not repeat an unsuccessful test or increase the limit.
 
 ## Earlier standalone diagnostics
 

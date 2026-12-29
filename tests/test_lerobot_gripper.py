@@ -182,3 +182,50 @@ class TestOpening(unittest.TestCase):
                     self.assertGreater(fail, 80)
                     return
             self.fail("Fault sweep did not cover every read")
+
+    def replay_opening(self, tail):
+        # Recorded desktop samples, followed by a simulated continuation.
+        samples = iter([(2069, 1, 0, 0), (2070, 0, 0, -32), (2073, 0, 50, -24)] + tail)
+        self.bus.reg["Present_Position"] = 2069
+        self.bus.motors["gripper"]["position"] = 2069
+        read = self.bus.read
+
+        def scripted(register, motor, *, normalize):
+            if register == "Present_Position" and self.bus.reg["Goal_Position"] == 2077:
+                position, moving, speed, load = next(samples)
+                self.bus.reg.update(Present_Position=position, Moving=moving,
+                                    Present_Velocity=speed, Present_Load=load)
+            return read(register, motor, normalize=normalize)
+
+        self.bus.read = scripted
+        try:
+            self.run_trace()
+        finally:
+            self.assertEqual(self.bus.writes.count(("Goal_Position", 2077)), 1)
+            self.assertEqual(self.bus.writes[-1], ("Torque_Enable", 0))
+            self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_delayed_settling(self):
+        self.replay_opening([(2075, 0, 12, -10), (2076, 0, 0, -4), (2077, 0, 0, 0)])
+        rows = [r for r in self.report["movement"]["samples"] if r["stage"] == "open"]
+        self.assertEqual([r["Present_Position"] for r in rows], [2069, 2070, 2073, 2075, 2076, 2077])
+
+    def test_partial_travel_stays_outside_tolerance(self):
+        with self.assertRaisesRegex(RuntimeError, "Opening stopped at 2073"):
+            self.replay_opening([(2073, 0, 0, -24)] * 2)
+
+    def test_nonzero_velocity_cannot_pass_even_if_moving_flag_clears(self):
+        with self.assertRaisesRegex(RuntimeError, "did not settle"):
+            self.replay_opening([(2077, 0, 50, 0)] * 4)
+
+    def test_reversal_and_overshoot(self):
+        for position in (2071, 2081):
+            with self.subTest(position=position):
+                self.setUp()
+                with self.assertRaisesRegex(RuntimeError, "reversed|overshot"):
+                    self.replay_opening([(position, 0, 0, 0)])
+
+    def test_slow_serial_response_releases(self):
+        with patch("lerobot_gripper.time.monotonic", side_effect=[0, 0, 0, 0.1, 0.43]):
+            with self.assertRaisesRegex(RuntimeError, "did not settle"):
+                self.replay_opening([])

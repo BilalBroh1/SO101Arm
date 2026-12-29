@@ -72,6 +72,17 @@ def read_follower(robot, report):
         raise ValueError(", ".join(issues))
 
 
+def print_opening(motion):
+    rows = [row for row in motion.get("samples", []) if row["stage"] == "open"]
+    if rows:
+        print("Opening samples (raw units, ms measured at position read)")
+        fields = ("elapsed_ms", "Present_Position", "Goal_Position", "Moving",
+                  "Present_Velocity", "Present_Load", "Present_Current")
+        print("       ms  position      goal    moving  velocity      load   current")
+        for row in rows:
+            print("".join(f"{row.get(key, '-'):>10}" for key in fields))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--port")
@@ -117,6 +128,7 @@ def main():
                 print("Gripper torque verified off.")
             json.dump(report, file, indent=2)
             print("Report", path)
+            print_opening(motion)
     return 0 if report["passed"] else 1
 
 
