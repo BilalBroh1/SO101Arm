@@ -98,7 +98,26 @@ def raw(bus, register):
     return {j: int(values[j]) for j in JOINTS}
 
 
-def preflight(robot, data, report):
+def inspect_joint_settings(bus, report):
+    """Compare settings at rest. No torque, calibration or gain writes."""
+    settings = report["joint_settings"] = {}
+    joints = ("shoulder_lift", "elbow_flex")
+    registers = ("Present_Position", "Goal_Position", "Torque_Enable", "Torque_Limit",
+                 "Max_Torque_Limit", "CW_Dead_Zone", "CCW_Dead_Zone", "Minimum_Startup_Force",
+                 "P_Coefficient", "I_Coefficient", "D_Coefficient")
+    print("Raw servo settings       shoulder_lift  elbow_flex")
+    for key in registers:
+        values = raw(bus, key)
+        settings[key] = {j: values[j] for j in joints}
+        print(f"{key:24} {values[joints[0]]:13} {values[joints[1]]:11}")
+        if key == "Torque_Enable" and any(values.values()):
+            raise ValueError("Torque detected during inspection. Keep clear.")
+    if any(raw(bus, "Torque_Enable").values()):
+        raise ValueError("Torque detected during inspection. Keep clear.")
+    print("Torque off at final read. Stored goals can differ from resting positions.")
+
+
+def preflight(robot, data, report, *, inspect=False):
     bus = robot.bus
     read_follower(robot, report)
     if report["reference"] != data["reference"]:
@@ -107,6 +126,8 @@ def preflight(robot, data, report):
     if any(not 0 < x <= 1000 for x in limits.values()):
         raise ValueError("Unexpected torque limit.")
     start = report["readings"]["Present_Position"]
+    if inspect:
+        inspect_joint_settings(bus, report)
     path = trial_path(data["samples"], start, data["reference"])
     if any(raw(bus, "Torque_Enable").values()) or any(raw(bus, "Moving").values()):
         raise ValueError("Arm must remain stationary with all torque off.")
@@ -156,6 +177,12 @@ def observe(bus, report, goal, stage, start, *, powered=True):
                 raise RuntimeError(f"{stage} {j} {key} read {row[key][j]}, expected {expected}.")
         if abs(pos - goal[j]) > (24 if powered else 3):
             raise RuntimeError(f"{stage} {j} position {pos}, goal {goal[j]}.")
+    # Check for faults before spending time on extra telemetry.
+    if stage in ("out", "back"):
+        for key in ("Present_Load", "Present_Current"):
+            row[key] = raw(bus, key)
+            if time.monotonic() - before > 0.25:
+                raise TimeoutError("Motor feedback too slow.")
     return distance(row["Present_Position"], goal), any(row["Moving"].values())
 
 
@@ -246,12 +273,12 @@ def execute(bus, path, report):
 
 def run(robot, data, report, trial):
     with follower_bus(robot) as bus:
-        path = preflight(robot, data, report)
-        print("Proposed shoulder and elbow changes (counts)",
-              {j: path[-1][j] - path[0][j] for j in ("shoulder_lift", "elbow_flex")})
+        path = preflight(robot, data, report, inspect=not trial)
         if not trial:
             print("Read-only start check complete. No commands sent.")
             return
+        print("Proposed shoulder and elbow changes (counts)",
+              {j: path[-1][j] - path[0][j] for j in ("shoulder_lift", "elbow_flex")})
         print("POWERED trial. Five arm joints, empty jaw, supported folded rest.")
         print("Clear hands and cables. Have a physical power cutoff ready.")
         print("Initial preload can energize at current limits", report["limits"])
@@ -301,6 +328,10 @@ def summarize_trial(report):
         errors[j] = goal[j] - pos
         print(f"{j:15} {start[j]:5} {goal[j]:5} {pos:7} {pos-start[j]:+6} "
               f'{errors[j]:+12} {last["Moving"][j]:7}')
+    for j in ("shoulder_lift", "elbow_flex"):
+        if all("Present_Load" in r and "Present_Current" in r for r in readings):
+            print(j, "last raw (load, current)",
+                  [(r["Present_Load"][j], r["Present_Current"][j]) for r in readings[-4:]])
     if not report.get("error", "").startswith("TimeoutError: Tracking timeout"):
         return
     behind = [j for j in BODY if abs(errors[j]) > TRACKING_TOLERANCE]
@@ -309,6 +340,9 @@ def summarize_trial(report):
         for j in behind:
             positions = [row["Present_Position"][j] for row in readings]
             print(j, "last readings", positions[-12:])
+            if len(positions) >= 3 and len(set(positions)) == 1:
+                print(f"{j} stayed at {positions[-1]} for all {len(positions)} readings at this goal.")
+                print("Keep the arm supported. Check clearance with motor power disconnected before further trials.")
     elif any(last["Moving"].values()):
         print("Final positions within 12 counts. Moving flag still set at deadline.")
     else:
@@ -335,7 +369,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--last-trial", action="store_true", help="Review the last powered trial offline.")
-    modes.add_argument("--check", action="store_true", help="Read-only live start check.")
+    modes.add_argument("--check", action="store_true", help="Read-only shoulder and elbow settings and start check.")
     modes.add_argument("--trial", action="store_true", help="Operator-confirmed short powered departure and return.")
     parser.add_argument("--port")
     args = parser.parse_args()
@@ -344,7 +378,8 @@ def main():
     if (args.check or args.trial) and not args.port:
         parser.error("Specify the confirmed port with --port.")
     data = load_route()
-    preview(data)
+    if not args.check:
+        preview(data)
     if not (args.check or args.trial):
         return 0
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")

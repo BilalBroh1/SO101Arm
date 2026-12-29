@@ -11,6 +11,19 @@ The operator confirmed this sequence for [the December recording](outputs/routes
 
 The recording has no grasp or release. It doesn't establish the dot's board coordinates, box clearance or pickup height. Keep this file in place. Replay checks its content against the reviewed version.
 
+## Current step after two elbow timeouts
+
+Pause powered trials. In the first run the elbow moved from 3142 to 3131. In the second it started and ended at 3132, with 11 identical readings while targeting 3115. The shoulder advanced seven counts on that second run. At the same target, the elbow was stationary and the progress exception did not apply. During the earlier hand-guided departure it passed through this region (3140, 3120, 3090). The recordings do not establish the reason for the stop.
+
+With the arm mechanically supported, disconnect motor power and inspect for a trapped cable, folded links in contact, or a prop blocking the forearm. Never force the joint. If the path is clear, leave the arm supported, close other controllers, keep hands clear and reconnect the usual supply. From PowerShell on the desktop run
+
+```powershell
+git pull --ff-only
+.\replay.bat --check --port COM3
+```
+
+This reads settings without writing motor registers. Share the **Raw servo settings** table and any errors. The two joints can have different settings by design. Do not copy values between servos. A power cycle may reset volatile torque limits. The table represents present settings only. Future travel reports also include raw load and current, which were absent from the first two reports. Leave the limits and calibration unchanged.
+
 ## Preview on Windows
 
 From the repo folder in PowerShell, run
@@ -32,9 +45,9 @@ The table uses encoder counts. **Moved** compares the last measured position wit
 
 In the December 29 trial the shoulder reached 855 against 859. The elbow moved from 3142 to 3131 and stayed there against a target of 3115. At the tenth outbound step it missed the intermediate tolerance by four counts. The log shows enabled torque and no servo status fault. It cannot establish the cause of the lag.
 
-The revised controller can continue one intermediate step at a time with 13–16 counts of elbow lag if the last three changes in both feedback and commands have all been in the intended direction, spanning at least six measured counts in at most 250 ms. The next elbow goal must continue in that direction. All other joints must be within 12 counts, the commanded increment stays at six counts or less and the next goal must be within 22 counts of the latest readings. The exception does not apply to a plateau, a reversal, or either endpoint. The 24-count immediate stop, 0.65 second timeout and torque caps remain in place. The change has only been tested offline.
+The revised controller can continue one intermediate step at a time with 13–16 counts of elbow lag if the last three changes in both feedback and commands have all been in the intended direction, spanning at least six measured counts in at most 250 ms. The next elbow goal must continue in that direction. All other joints must be within 12 counts, the commanded increment stays at six counts or less and the next goal must be within 22 counts of the latest readings. The exception does not apply to a plateau, a reversal, or either endpoint. The 24-count immediate stop, 0.65 second timeout and torque caps remain in place. The second physical trial stopped before the elbow showed the progress needed to use this exception.
 
-## Optional short powered trial
+## Short powered trial reference · paused pending inspection
 
 This trial is limited to the beginning of the departure from rest. It anchors the recorded shoulder lift and elbow changes to the current rest pose, then reverses them. The maximum requested changes are +103 and −94 counts (about 9° and 8°). Pan, wrist flex and wrist roll hold their measured positions. The program sends **no writes to the gripper**.
 

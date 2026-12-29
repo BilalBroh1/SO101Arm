@@ -26,6 +26,9 @@ class Bus(ReadOnlyBus):
         if register in ("Torque_Limit", "Goal_Position"):
             key = "goal" if register == "Goal_Position" else "torque_limit"
             return {j: s[key] for j, s in self.motors.items()}
+        if register in ("Max_Torque_Limit", "CW_Dead_Zone", "CCW_Dead_Zone", "Minimum_Startup_Force",
+                        "P_Coefficient", "I_Coefficient", "D_Coefficient", "Present_Load", "Present_Current"):
+            return {j: i for i, j in enumerate(replay.JOINTS)}
         return super().sync_read(register, normalize=normalize)
 
     def sync_write(self, register, values, *, normalize):
@@ -107,6 +110,23 @@ class ReplayTests(unittest.TestCase):
         replay.run(self.robot, self.data, self.report, False)
         self.assertFalse(self.bus.writes)
         self.prompt.assert_not_called()
+        self.assertEqual(self.report["joint_settings"]["P_Coefficient"],
+                         {"shoulder_lift": 1, "elbow_flex": 2})
+        self.assertTrue(self.bus.closed)
+
+    def test_inspection_interrupted_before_any_write(self):
+        read = self.bus.sync_read
+
+        def interrupt(register, *, normalize):
+            if register == "CW_Dead_Zone":
+                raise OSError("read failed")
+            return read(register, normalize=normalize)
+
+        self.bus.sync_read = interrupt
+        with self.assertRaisesRegex(OSError, "read failed"):
+            replay.run(self.robot, self.data, self.report, False)
+        self.assertFalse(self.bus.writes)
+        self.assertTrue(self.bus.closed)
 
     def test_cancel(self):
         self.prompt.return_value = ""
@@ -176,6 +196,8 @@ class ReplayTests(unittest.TestCase):
         self.assertGreater(rows[-1]["goal_elapsed_s"], replay.STEP_TIMEOUT)
         for row in rows:
             row.pop("goal_elapsed_s", None)
+            row.pop("Present_Load", None)
+            row.pop("Present_Current", None)
         with tempfile.TemporaryDirectory() as folder:
             routes = Path(folder) / "routes"
             routes.mkdir()
@@ -270,6 +292,32 @@ class ReplayTests(unittest.TestCase):
             self.run_trial()
         self.assertEqual(self.report["confirmed"]["samples"][-1]["goal"]["elbow_flex"], 3110)
         self.assertTrue(self.report["confirmed"]["off_verified"])
+
+    def test_second_trial_plateau_never_advances(self):
+        # 14:48 trial began at 3132. Reproduce its final shoulder and stationary elbow.
+        self.bus.motors["shoulder_lift"]["position"] = 862
+        self.bus.motors["elbow_flex"]["position"] = 3132
+        write = self.bus.sync_write
+
+        def respond(register, values, *, normalize):
+            write(register, values, normalize=normalize)
+            if self.bus.energized and register == "Goal_Position":
+                self.bus.motors["elbow_flex"]["position"] = 3132
+                self.bus.motors["shoulder_lift"]["position"] = min(869, values["shoulder_lift"])
+
+        self.bus.sync_write = respond
+        with self.assertRaisesRegex(TimeoutError, "Tracking timeout") as error:
+            self.run_trial()
+        self.report["error"] = f"TimeoutError: {error.exception}"
+        feedback = self.report["confirmed"]
+        self.assertTrue(feedback["off_verified"])
+        self.assertEqual(feedback["samples"][-1]["goal"]["elbow_flex"], 3115)
+        self.assertFalse(any(r.get("continued_with_elbow_lag") for r in feedback["samples"]))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            replay.summarize_trial(self.report)
+        self.assertIn("elbow_flex stayed at 3132", output.getvalue())
+        self.assertIn("elbow_flex last raw (load, current)", output.getvalue())
 
     def test_stuck_enable_warns(self):
         self.bus.fault = "stuck"
