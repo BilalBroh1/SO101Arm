@@ -1,5 +1,5 @@
 """Exercise the real Feetech SDK against six in-memory STS3215 register maps."""
-from contextlib import chdir, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import io
 import json
 from pathlib import Path
@@ -58,7 +58,7 @@ class SerialBus:
             if address == self.auto_enable_on:
                 data[40] = 1
             if data[40] and address == 42 and not self.stall:
-                data[56:58] = value
+                data[56:58] = value[:2]
             if self.tx[-1] == self.drop:
                 return len(packet)
         else:
@@ -90,6 +90,8 @@ class TestArm(unittest.TestCase):
             self.addCleanup(mock.stop)
 
     def operator(self, prompt):
+        if "INIT 6" in prompt:
+            return "INIT 6" if self.accept else ""
         if "TRACE 6" in prompt:
             return "TRACE 6" if self.accept else ""
         if "PROBE 6" in prompt:
@@ -185,6 +187,123 @@ class TestArm(unittest.TestCase):
         jaw[58:62] = bytes([1, 128, 2, 4])
         jaw[69:71] = bytes([3, 1])
         self.bus.auto_enable_on = 42
+
+    def prepare_boot(self):
+        ref = json.loads(self.ref.read_text())
+        ref["gripper"].update(range_min=1995, range_max=3436, homing_offset=731)
+        self.ref.write_text(json.dumps(ref))
+        jaw = self.bus.memory[6]
+        for address, value in [(9, 1995), (11, 3436), (16, 500), (31, 731),
+                               (42, 0), (48, 500), (56, 2055)]:
+            jaw[address:address+2] = value.to_bytes(2, "little")
+        self.bus.auto_enable_on = 42
+        return jaw
+
+    def test_init_one_combined_hold_then_release(self):
+        jaw = self.prepare_boot()
+        before = bytes(jaw)
+        with patch.object(self.bus, "write", wraps=self.bus.write) as send:
+            self.execute("init-gripper")
+        packets = [call.args[0] for call in send.call_args_list]
+        first = next(i for i, packet in enumerate(packets) if packet[4] == 3)
+        self.assertEqual(packets[first][2:-1], [6, 11, 3, 42, 7, 8, 0, 0, 0, 0, 150, 0])
+        self.assertEqual(packets[first+1][2:-1], [6, 4, 3, 40, 0])
+        self.assertEqual(len(self.bus.tx), 2)
+        self.assertEqual(jaw[:42], before[:42])
+        self.assertEqual(jaw[50:], before[50:])
+        movement = self.report["movement"]
+        self.assertTrue(movement["torque_off_verified"])
+        self.assertEqual(movement["start"], movement["target"])
+        self.assertEqual(len(movement["samples"]), 2)
+        for s in movement["samples"]:
+            self.assertEqual((s["torque"], s["goal"], s["position"], s["torque_limit"]),
+                             (0, 2055, 2055, 150))
+        with self.assertRaisesRegex(ArmError, "cold start"):
+            self.execute("init-gripper")
+        self.assertEqual(len(self.bus.tx), 2)
+
+    def test_init_requires_explicit_port(self):
+        with patch("sys.argv", ["milestone02.py", "init-gripper"]), redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit) as error:
+            cli.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse(self.bus.tx)
+
+    def test_init_interrupt_on_write_releases(self):
+        self.prepare_boot()
+        write = self.bus.write
+
+        def interrupt(packet):
+            result = write(packet)
+            if packet[4:6] == [3, 42]:
+                raise KeyboardInterrupt
+            return result
+
+        with patch.object(self.bus, "write", side_effect=interrupt), self.assertRaises(KeyboardInterrupt):
+            self.execute("init-gripper")
+        self.assertEqual(self.bus.tx[-1], (6, 40, 0))
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_init_only_recognized_cold_start(self):
+        with self.assertRaisesRegex(ArmError, "Unrecognized"):
+            self.execute("init-gripper")
+        jaw = self.prepare_boot()
+        for address, value in [(42, 1), (41, 2), (44, 1), (46, 5), (16, 9), (48, 9),
+                               (40, 1), (66, 1), (65, 1), (62, 47), (63, 50)]:
+            with self.subTest(register=address):
+                old, jaw[address] = jaw[address], value
+                with self.assertRaises(ArmError):
+                    self.execute("init-gripper")
+                jaw[address] = old
+        jaw[56:58] = (2000).to_bytes(2, "little")
+        with self.assertRaisesRegex(ArmError, "end stop"):
+            self.execute("init-gripper")
+        self.assertFalse(self.bus.tx)
+
+    def test_init_confirmation_and_drift(self):
+        jaw = self.prepare_boot()
+        with patch("builtins.input", return_value="OPEN 6"), self.assertRaisesRegex(ArmError, "Cancelled"):
+            self.execute("init-gripper")
+        def shifted(prompt):
+            self.bus.memory[1][56] += 5
+            return "INIT 6"
+        with patch("builtins.input", side_effect=shifted), self.assertRaisesRegex(ArmError, "shifted"):
+            self.execute("init-gripper")
+        def drift(seconds):
+            jaw[56] += 1
+        with patch("sorter.arm.time.sleep", side_effect=drift), self.assertRaisesRegex(ArmError, "changed"):
+            self.execute("init-gripper")
+        self.assertFalse(self.bus.tx)
+
+    def test_init_lost_ack_never_retries_hold(self):
+        jaw = self.prepare_boot()
+        self.bus.drop = (6, 42, 2055 + (150 << 48))
+        with self.assertRaises(ArmError):
+            self.execute("init-gripper")
+        self.assertEqual(len(self.bus.tx), 2)
+        self.assertEqual(self.bus.tx[-1], (6, 40, 0))
+        self.assertEqual(jaw[40], 0)
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_init_lost_release_ack_reports_unknown(self):
+        self.prepare_boot()
+        self.bus.drop = (6, 40, 0)
+        with self.assertRaisesRegex(ArmError, "TORQUE UNKNOWN"):
+            self.execute("init-gripper")
+        self.assertFalse(self.report["movement"]["torque_off_verified"])
+        self.assertEqual(self.bus.tx[1:], [(6, 40, 0)] * 3)
+
+    def test_init_fails_if_limit_ignored_or_torque_returns(self):
+        jaw = self.prepare_boot()
+        for address, value in [(48, 151), (40, 1), (56, 15)]:
+            self.prepare_boot()
+            def unexpected_change(seconds):
+                if jaw[42]:
+                    jaw[address] = value
+            with patch("sorter.arm.time.sleep", side_effect=unexpected_change), self.assertRaises(ArmError):
+                self.execute("init-gripper")
+            self.assertEqual(self.bus.tx[-1], (6, 40, 0))
+            self.assertEqual(jaw[40], 0)
 
     def test_trace_one_goal_and_release(self):
         self.prepare_trace()

@@ -102,6 +102,17 @@ With COM3 confirmed, run once in PowerShell.
 
 The report saves raw velocity, load and current registers for ID 6. Opening samples target 40, 80 and 120 ms after the command acknowledgement. Check actual elapsed times in the JSON. A fault or moving flag stops the test early. The final position must be within three counts of the target. These samples may miss brief transients and do not measure jaw force. This mode never writes limits or calibration.
 
+## 7. Initialize this follower after a power cycle
+
+This is a separate **powered** operation for the follower whose ID 6 probe showed torque switching on with a position write. Use it only after reviewing the read-only check in sections 1 and 2. The trace still refuses limits above 150. Never use a forced movement, calibration edit or manual register change to get past a stop.
+
+1. Clamp the base, mechanically support the links with torque off, empty the jaws and leave clearance in both directions. Close all other controllers. Confirm the follower port. Keep everyone clear of the arm and the power disconnect reachable from outside the mechanism.
+2. Check for six healthy stationary servos with torque off, a gripper goal of 0, and active and maximum limits of 500. The command also checks this gripper's calibration (1995–3436, offset 731), end margins and zero acceleration, goal time and goal velocity registers. If a check fails, stop and share the JSON. Leave the jaw alone.
+3. With COM3 confirmed, run `.\arm.bat init-gripper --port COM3`. Press Enter to cancel. Only type `INIT 6` if clear and ready for possible motion. **The gripper may energize at the original limit of 500. Disconnect motor power immediately for unexpected motion, a hang or uncertain torque-off.** Ctrl+C cannot guarantee a stop.
+4. Stop after one attempt and review the newest `outputs\arm\arm-*.json`, including on failure. Keep the arm supported. Do not proceed automatically to a movement test. Power removal can reset the volatile settings again.
+
+After confirmation the tool reads all joints again and checks that ID 6 stays at the same position across two readings. It sends one addressed RAM write to registers 42–49 with that position as the goal, the unchanged zero time and velocity fields, and a limit of 150. No opening or closing is requested. A single packet cannot guarantee the order in which firmware applies the fields or the peak force. The tool immediately attempts torque-off even on a missing reply and never retries the position command. Success requires torque-off readback and two state checks including the goal, limit and position. A passing result only describes the sampled states. There are no persistent writes.
+
 ## Development
 
 `requirements.txt` includes both camera and arm dependencies for the full test suite. The batch launchers install their own subset. Run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` and `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. The arm tests use the Feetech SDK with emulated serial responses and never open a hardware port.

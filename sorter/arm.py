@@ -135,6 +135,56 @@ class Follower:
                 continue
         raise ArmError("GRIPPER TORQUE UNKNOWN. Keep clear and disconnect servo power.")
 
+    def initialize_gripper(self, calibration, baseline, report):
+        """One powered, no-travel request for this follower's cold boot state."""
+        require_cold_start(baseline)
+        fresh = inspect(self, calibration)
+        report["preflight"] = fresh
+        require_cold_start(fresh)
+        for joint in JOINTS:
+            if abs(fresh[joint]["position"] - baseline[joint]["position"]) > 3:
+                raise ArmError(f"{joint} shifted during confirmation. No writes sent.")
+
+        # Re-sample ID 6 last, after a short stationary interval. Never use the
+        # stored goal (zero) or a position recorded before the operator prompt.
+        time.sleep(0.12)
+        jaw = self.sample(GRIPPER_ID)
+        report["before_write"] = jaw
+        issues = check_state(jaw, GRIPPER_ID, calibration["gripper"])
+        if issues:
+            raise ArmError("Gripper changed. No writes sent. " + ", ".join(issues))
+        start = jaw["position"]
+        if (start != fresh["gripper"]["position"] or jaw["goal"] != 0
+                or jaw["torque_limit"] != 500 or jaw["settings"] != fresh["gripper"]["settings"]):
+            raise ArmError("Gripper position or startup settings changed. No writes sent.")
+
+        # ID 6 RAM 42..49: present position as goal, unchanged zero time and
+        # velocity, lower limit. Firmware timing is unknown. Treat the first
+        # write as energizing at the original limit. Never retry this packet.
+        payload = list(start.to_bytes(2, "little") + bytes(4) + TEST_LIMIT.to_bytes(2, "little"))
+        report.update(stage="initialize", start=start, target=start, requested_limit=TEST_LIMIT,
+                      torque_off_verified=False, samples=[])
+        try:
+            result, error = self.packet.writeTxRx(self.port, GRIPPER_ID, GOAL, len(payload), payload)
+            self._check(GRIPPER_ID, GOAL, result, error)
+        finally:
+            self._release(report)
+
+        # A lost or inconsistent post-check cannot count as successful setup.
+        report["stage"] = "verify_initialization"
+        try:
+            for delay in (0, 0.12):
+                if delay:
+                    time.sleep(delay)
+                self._verify_gripper(calibration, start, TEST_LIMIT, 0, 2, report)
+                settings = report["samples"][-1]["settings"]
+                if settings != jaw["settings"]:
+                    raise ArmError("Unexpected change in gripper settings.")
+        except (ArmError, OSError, KeyboardInterrupt):
+            report["torque_off_verified"] = False
+            self._release(report)
+            raise
+
     def test_gripper(self, calibration, baseline, report, *, probe=False, goal_enables_torque=False):
         """Re-check after operator consent. Positive counts open the stock jaw."""
         if probe and goal_enables_torque:
@@ -222,6 +272,22 @@ class Follower:
             issues.append("gripper tracking error")
         if issues:
             raise ArmError(f"{report['stage']} (torque={state['torque']}): " + ", ".join(issues))
+
+
+def require_cold_start(rows):
+    require_ready(rows)
+    jaw = rows["gripper"]
+    settings = jaw["settings"]
+    # Restrict this special case to the calibration and boot values observed
+    # on the probed follower. Do not generalize it to other stale goals.
+    if (jaw["range_min"], jaw["range_max"], jaw["homing_offset"]) != (1995, 3436, 731):
+        raise ArmError("Unrecognized gripper calibration. No writes sent.")
+    if not jaw["range_min"] + 10 <= jaw["position"] <= jaw["range_max"] - 15:
+        raise ArmError("Gripper too close to an end stop. No writes sent.")
+    if (jaw["goal"] != 0 or jaw["torque_limit"] != 500 or settings["max_torque_limit"] != 500
+            or settings["goal_time_raw"] or settings["goal_velocity_raw"] or settings["acceleration_raw"]):
+        raise ArmError("Expected a cold start with goal 0, limit 500 and zero motion settings. "
+                       "No writes sent. Do not adjust the jaw or registers.")
 
 
 def require_trace_limit(jaw):

@@ -8,7 +8,7 @@ import sys
 from serial.tools import list_ports
 
 from sorter.arm import (ArmError, CALIBRATION, EXCURSION, Follower, JOINTS, TRACE_STEP,
-                        inspect, load_calibration, require_ready, require_trace_limit)
+                        inspect, load_calibration, require_cold_start, require_ready, require_trace_limit)
 
 
 def show(rows):
@@ -42,13 +42,24 @@ def run(args, report):
         initial = inspect(bus, calibration)
         report["initial"] = initial
         show(initial)
-        if args.mode == "check" and "settings" in initial["gripper"]:
+        if args.mode in ("check", "init-gripper") and "settings" in initial["gripper"]:
             jaw = initial["gripper"]
             print("Gripper settings (raw registers):", json.dumps(jaw["settings"], indent=2))
             print(f"Stored goal: {jaw['goal']}   Active torque limit: {jaw['torque_limit']}")
         require_ready(initial)
         print("All six calibration records agree with the servos. All torque is off.")
         if args.mode == "check":
+            return
+        if args.mode == "init-gripper":
+            require_cold_start(initial)
+            confirm("POWERED STARTUP: ID 6 may energize briefly at the startup limit of 500.\n"
+                    "Request the measured position and limit 150, then release. Motion is possible.\n"
+                    "Leave the jaw alone. Support the arm, empty the jaws and keep everyone clear.\n"
+                    "Have the motor power disconnect within reach. Press Enter to cancel.",
+                    "INIT 6")
+            report["movement"] = {}
+            bus.initialize_gripper(calibration, initial, report["movement"])
+            print("Measured goal and limit 150 verified. Stop here and share the report.")
             return
         if trace:
             require_trace_limit(initial["gripper"])
@@ -97,12 +108,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", nargs="?", default="check",
                         choices=("ports", "check", "verify-gripper", "probe-gripper",
-                                 "test-gripper", "test-gripper-auto", "trace-gripper"),
+                                 "test-gripper", "test-gripper-auto", "trace-gripper", "init-gripper"),
                         help="Use test-gripper-auto or trace-gripper only if a probe showed "
                              "the goal write enables torque.")
-    parser.add_argument("--port", default="COM3", help="Confirmed follower adapter (default COM3)")
+    parser.add_argument("--port", help="Confirmed follower adapter (required for init-gripper)")
     parser.add_argument("--calibration", type=Path, default=CALIBRATION)
     args = parser.parse_args()
+    if args.mode == "init-gripper" and not args.port:
+        parser.error("Confirm the follower adapter with ports and specify --port for init-gripper.")
+    if args.port is None:
+        args.port = "COM3"
     if args.mode == "ports":
         ports = sorted(list_ports.comports())
         for port in ports:
