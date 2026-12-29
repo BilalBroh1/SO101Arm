@@ -1,0 +1,121 @@
+"""OpenCV dashboard. Draw on copies so saved inputs stay unmodified."""
+import cv2 as cv
+import numpy as np
+
+from .vision import ARM, BOX, box_polygon
+
+BG = (27, 22, 17)
+PANEL = (42, 34, 27)
+TEXT = (248, 245, 239)
+DIM = (183, 169, 153)
+MINT = (183, 231, 96)
+AMBER = (80, 190, 255)
+SWATCH = {"blue": (254, 155, 91), "red": (107, 106, 255), "green": (133, 212, 71)}
+WIDTH, HEIGHT = 1200, 846
+SAVE = (1055, 12, 1176, 50)
+
+
+def label(img, text, x, y, color=TEXT, scale=.54, weight=1):
+    cv.putText(img, str(text), (x, y), cv.FONT_HERSHEY_SIMPLEX, scale, color, weight, cv.LINE_AA)
+
+
+def panel():
+    canvas = np.full((HEIGHT, WIDTH, 3), BG, np.uint8)
+    label(canvas, "SO-101   /   Sorting vision", 24, 40, TEXT, .8, 2)
+    label(canvas, "MOTION OFF", 438, 38, MINT, .54, 1)
+    cv.rectangle(canvas, SAVE[:2], SAVE[2:], MINT, -1)
+    label(canvas, "Save  [S]", 1074, 37, BG, .54, 1)
+    return canvas
+
+
+def fit_image(canvas, img, x, y, width, height):
+    h, w = img.shape[:2]
+    scale = min(width/w, height/h)
+    nw, nh = round(w*scale), round(h*scale)
+    x, y = x + (width-nw)//2, y + (height-nh)//2
+    canvas[y:y+nh, x:x+nw] = cv.resize(img, (nw, nh), interpolation=cv.INTER_AREA)
+    return x, y, nw, nh
+
+
+def camera_view(frame, points, wrist=None):
+    canvas = panel()
+    if points is None:
+        message = "No reliable grid. Press G to mark the four corner dots.   R  Retry     Q  Quit"
+    else:
+        name = ("TOP LEFT", "TOP RIGHT", "BOTTOM RIGHT", "BOTTOM LEFT")[len(points)]
+        message = f"Click the {name} outer dot in this image.   G  Restart     Esc  Cancel"
+        cv.rectangle(canvas, SAVE[:2], SAVE[2:], BG, -1)
+    label(canvas, message, 25, 83, AMBER, .68)
+    area = fit_image(canvas, frame, 20, 103, WIDTH-40, HEIGHT-116)
+    x, y, w, h = area
+    for px, py in points or []:
+        cv.drawMarker(canvas, (x+round(px*w), y+round(py*h)), MINT, cv.MARKER_CROSS, 22, 2)
+    if wrist is not None and points is None:
+        fit_image(canvas, wrist, 24, 720, 144, 108)
+    return canvas, area
+
+
+def overlay(board, items, color, shape):
+    out = board.copy()
+    shaded = board.copy()
+    cv.fillConvexPoly(shaded, ARM, BG)
+    cv.fillConvexPoly(shaded, box_polygon(25), BG)
+    cv.addWeighted(shaded, .32, out, .68, 0, out)
+    cv.polylines(out, [box_polygon()], True, AMBER, 2, cv.LINE_AA)
+    cv.drawMarker(out, tuple(map(int, BOX[0])), AMBER, cv.MARKER_CROSS, 14, 2)
+    for i, item in enumerate(items, 1):
+        ink = MINT if item.matches(color, shape) else AMBER if item.shape == "unknown" else TEXT
+        cv.drawContours(out, [item.contour], -1, ink, 2, cv.LINE_AA)
+        x, y = round(item.x_mm), round(item.y_mm)
+        cv.drawMarker(out, (x, y), TEXT, cv.MARKER_CROSS, 10, 2)
+        bx, by = min(535, x+24), max(15, y-24)
+        cv.circle(out, (bx, by), 13, BG, -1, cv.LINE_AA)
+        label(out, i, bx-5 if i < 10 else bx-10, by+5, ink, .5, 1)
+    return out
+
+
+def dashboard(frame, wrist, grid, board, items, color, shape, status):
+    canvas = panel()
+    label(canvas, status, 640, 38, MINT, .52)
+    canvas[87:788, 47:598] = overlay(board, items, color, shape)
+    for x in range(0, 551, 100):
+        label(canvas, x, 40+x, 79, DIM, .4)
+    for y in range(0, 701, 100):
+        label(canvas, y, 10, 92+y, DIM, .4)
+    label(canvas, "mm", 572, 79, DIM, .4)
+
+    canvas[66:788, 622:1177] = PANEL
+    label(canvas, f"GRID    {len(grid.pixels)} / 180 dots     |     Fit RMS  {grid.error:.1f} mm", 640, 94, MINT)
+    raw = frame.copy()
+    for pt in grid.pixels:
+        cv.circle(raw, tuple(np.rint(pt).astype(int)), max(2, frame.shape[1]//350), MINT, 1)
+    if wrist is None:
+        fit_image(canvas, raw, 638, 110, 523, 213)
+    else:
+        fit_image(canvas, raw, 635, 110, 341, 210)
+        fit_image(canvas, wrist, 983, 110, 181, 210)
+    label(canvas, "Amber = fixed box estimate    |    Shaded = ignored", 640, 345, AMBER, .52)
+    count = sum(i.matches(color, shape) for i in items)
+    label(canvas, f"{count} selected   /   {len(items)} candidates", 640, 393, TEXT, .75, 2)
+    label(canvas, f"[C] Color   {color.upper()}", 640, 428, MINT)
+    label(canvas, f"[F] Shape   {shape.upper()}", 881, 428, MINT)
+    for x, title in zip((641, 706, 797, 915, 984, 1051, 1110), ("ID", "COLOR", "SHAPE", "X", "Y", "DEG", "FIT")):
+        label(canvas, title, x, 466, DIM, .43)
+    for idx, item in enumerate(items[:9]):
+        y = 496 + idx*33
+        selected = item.matches(color, shape)
+        ink = MINT if selected else DIM
+        label(canvas, f"{idx+1}{' *' if selected else ''}", 641, y, ink)
+        cv.circle(canvas, (690, y-6), 6, SWATCH[item.color], -1, cv.LINE_AA)
+        label(canvas, item.color, 706, y, TEXT)
+        label(canvas, item.shape, 797, y, AMBER if item.shape == "unknown" else TEXT)
+        label(canvas, round(item.x_mm), 915, y, ink)
+        label(canvas, round(item.y_mm), 984, y, ink)
+        label(canvas, "-" if item.angle_deg is None else item.angle_deg, 1051, y, ink)
+        label(canvas, f"{item.overlap:.2f}", 1110, y, ink)
+    if not items:
+        label(canvas, "Place separated pieces on the grid.", 641, 506, DIM)
+    if len(items) > 9:
+        label(canvas, "More candidates in saved report", 641, 782, AMBER, .42)
+    label(canvas, "G   Set corners       R   Recalibrate       C / F   Cycle filters       S   Save capture       Q   Quit", 47, 825, DIM, .57)
+    return canvas
