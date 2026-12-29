@@ -59,11 +59,11 @@ class TestOpening(unittest.TestCase):
         self.robot = SimpleNamespace(bus=self.bus, calibration=self.bus.reference)
         self.report = {}
 
-    def run_trace(self, answer="OPEN 6", interactive=True):
+    def run_trace(self, answer="OPEN 6", interactive=True, *, compare=False):
         with patch("sys.stdin.isatty", return_value=interactive), \
              patch("builtins.input", return_value=answer), \
              patch("lerobot_gripper.time.sleep"), redirect_stdout(io.StringIO()):
-            inspect_follower(self.robot, self.report, powered=True)
+            inspect_follower(self.robot, self.report, powered=True, compare=compare)
 
     def test_cold_boot(self):
         self.run_trace()
@@ -229,3 +229,43 @@ class TestOpening(unittest.TestCase):
         with patch("lerobot_gripper.time.monotonic", side_effect=[0, 0, 0, 0.1, 0.43]):
             with self.assertRaisesRegex(RuntimeError, "did not settle"):
                 self.replay_opening([])
+
+    def test_comparison_requires_matching_limit_and_own_confirmation(self):
+        for limit in (100, 500):
+            self.bus.reg["Torque_Limit"] = limit
+            with self.assertRaisesRegex(ValueError, "previous limit"):
+                self.run_trace("OPEN 16", compare=True)
+        self.bus.reg["Torque_Limit"] = 150
+        with self.assertRaisesRegex(ValueError, "Cancelled"):
+            self.run_trace("OPEN 6", compare=True)
+        self.assertEqual(self.bus.writes, [])
+
+    def test_comparison_uses_larger_end_stop_margin(self):
+        self.bus.reg.update(Torque_Limit=150, Present_Position=3406)
+        self.bus.motors["gripper"]["position"] = 3406
+        with self.assertRaisesRegex(ValueError, "end stop"):
+            self.run_trace("OPEN 16", compare=True)
+        self.assertFalse(self.bus.writes)
+
+    def test_comparison_one_opening_with_unchanged_tolerance(self):
+        for travel in (0, 8, 12, 13, 16, 19, 20):
+            with self.subTest(travel=travel):
+                self.setUp()
+                self.bus.reg.update(Present_Position=2077, Goal_Position=2081, Torque_Limit=150)
+                self.bus.motors["gripper"]["position"] = 2077
+                write = self.bus.sync_write
+
+                def move(register, values, *, normalize):
+                    write(register, values, normalize=normalize)
+                    if values["gripper"] == 2093:
+                        self.bus.reg["Present_Position"] = 2077 + travel
+
+                self.bus.sync_write = move
+                if abs(travel - 16) <= 3:
+                    self.run_trace("OPEN 16", compare=True)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        self.run_trace("OPEN 16", compare=True)
+                self.assertEqual(self.bus.writes, [
+                    ("Goal_Position", 2077), ("Goal_Position", 2093), ("Torque_Enable", 0)])
+                self.assertTrue(self.report["movement"]["torque_off_verified"])

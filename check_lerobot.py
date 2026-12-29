@@ -1,4 +1,4 @@
-"""Check the SO-101 through LeRobot. Read-only unless --test-gripper is requested."""
+"""Check the SO-101 through LeRobot. Read-only unless a powered gripper test is selected."""
 import argparse
 from dataclasses import asdict
 from datetime import datetime
@@ -17,7 +17,7 @@ GRIPPER_REGISTERS = (
 )
 
 
-def inspect_follower(robot, report, *, powered=False):
+def inspect_follower(robot, report, *, powered=False, compare=False):
     # Use only the bus. robot.connect() would also configure the motors.
     bus = robot.bus
     if set(bus.motors) != set(JOINTS):
@@ -29,7 +29,7 @@ def inspect_follower(robot, report, *, powered=False):
         read_follower(robot, report)
         if powered:
             from lerobot_gripper import run_test
-            run_test(robot, report, read_follower)
+            run_test(robot, report, read_follower, compare=compare)
     finally:
         if bus.is_connected:
             bus.disconnect(disable_torque=False)
@@ -81,22 +81,33 @@ def print_opening(motion):
         print("       ms  position      goal    moving  velocity      load   current")
         for row in rows:
             print("".join(f"{row.get(key, '-'):>10}" for key in fields))
+        if "Present_Position" in rows[-1]:
+            position = rows[-1]["Present_Position"]
+            print(f"Opening requested {motion['target'] - motion['start']:+d}, "
+                  f"measured {position - motion['start']:+d}, "
+                  f"goal minus last position {motion['target'] - position:+d} counts.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--port")
-    parser.add_argument("--test-gripper", action="store_true",
-                        help="Prompt before one powered ID 6 opening. Requires --port.")
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument("--test-gripper", action="store_true", help="One powered +8 count opening.")
+    tests.add_argument("--compare-gripper", action="store_true",
+                       help="One powered +16 count opening at an existing limit of 150.")
     args = parser.parse_args()
-    if args.test_gripper and not args.port:
+    powered = args.test_gripper or args.compare_gripper
+    if powered and not args.port:
         parser.error("Specify the confirmed follower port explicitly with --port.")
     args.port = args.port or "COM3"
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     folder = Path(__file__).resolve().parent / "outputs" / "arm"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"arm-{stamp}.json"
-    report = dict(mode="lerobot-gripper" if args.test_gripper else "lerobot-check", time_local=stamp, port=args.port, robot_id=ROBOT_ID,
+    mode = "lerobot-gripper" if args.test_gripper else "lerobot-check"
+    if args.compare_gripper:
+        mode = "lerobot-gripper-compare"
+    report = dict(mode=mode, time_local=stamp, port=args.port, robot_id=ROBOT_ID,
                   python=sys.version.split()[0], passed=False)
     with path.open("x", encoding="utf-8") as file:
         try:
@@ -111,9 +122,9 @@ def main():
             print("LeRobot", report["lerobot"], report["mode"], "on", args.port)
             robot = SOFollower(SOFollowerRobotConfig(
                 port=args.port, id=ROBOT_ID, cameras={}, disable_torque_on_disconnect=False))
-            inspect_follower(robot, report, powered=args.test_gripper)
+            inspect_follower(robot, report, powered=powered, compare=args.compare_gripper)
             report["passed"] = True
-            if args.test_gripper:
+            if powered:
                 print("Small opening tracked.")
             else:
                 print("Six motors responded. Calibration matched. Torque reported off.")

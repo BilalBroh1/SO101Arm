@@ -22,6 +22,12 @@ The tool samples the same opening command at approximately 60 ms intervals. If t
 
 The report includes the goal, position, current, load, velocity, voltage and temperature. The terminal prints the opening samples after cleanup. Each row contains separate register reads. The timestamp is for position. The tool attempts to verify torque off on exit, leaves any reduced limit in place and sends no closing command. Share the output even on failure. Do not repeat an unsuccessful test or increase the limit.
 
+## Compare the two short openings with one larger command
+
+The [October pickup review](docs/pickup-replay-review.md) explains the earlier commands and why the old tracking thresholds do not establish jaw accuracy. If the eight-count opening moved four counts and torque release was verified, the separate comparison requests one **16-count opening** (about 1.4 motor degrees). Only run it with the arm supported, the empty gripper clear of the table and fingers, and motor power easy to disconnect. Stop if the mechanism binds or anything moves unexpectedly.
+
+Run `.\check_lerobot.bat --compare-gripper --port COM3` and confirm with `OPEN 16` only when clear. The test requires the existing limit to be 150 before and after confirmation. It never raises the limit, runs a cold-start hold at 500, or commands another joint. If blocked, leave the registers alone. The same three-count tolerance and release checks apply. Share the printed table and measured change, including a failed result. Do not repeat automatically.
+
 ## Earlier standalone diagnostics
 
 The following `arm.bat` commands use the standalone Feetech driver. They are independent of the LeRobot check above. Skip these during the LeRobot transition.

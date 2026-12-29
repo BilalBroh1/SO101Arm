@@ -4,6 +4,7 @@ import time
 
 JAW = "gripper"
 STEP = 8
+COMPARISON_STEP = 16
 LIMIT = 150
 TOLERANCE = 3
 OPEN_CHECKS_MS = (0, 60, 120, 180, 240, 300, 360)
@@ -82,16 +83,19 @@ def observe_opening(bus, report, cap, sent):
     raise RuntimeError(f"Opening did not settle near {goal} in time. Do not increase torque.")
 
 
-def trace(bus, baseline, report):
+def trace(bus, baseline, report, *, compare=False):
     jaw = baseline["reference"][JAW]
     if (jaw["id"], jaw["range_min"], jaw["range_max"], jaw["homing_offset"]) != (6, 1995, 3436, 731):
         raise ValueError("Unexpected gripper calibration.")
     start = baseline["readings"]["Present_Position"][JAW]
-    if not jaw["range_min"] + 10 <= start <= jaw["range_max"] - STEP - 15:
+    step = COMPARISON_STEP if compare else STEP
+    if not jaw["range_min"] + 10 <= start <= jaw["range_max"] - step - 15:
         raise ValueError("Gripper too close to an end stop.")
     limit = baseline["gripper_raw"]["Torque_Limit"]
     goal = read(bus, "Goal_Position")
-    report.update(start=start, target=start + STEP, previous_goal=goal, samples=[], stage="preflight")
+    report.update(start=start, target=start + step, previous_goal=goal, samples=[], stage="preflight")
+    if compare and limit != LIMIT:
+        raise ValueError("Comparison requires the previous limit of 150. No writes sent.")
     if not 0 < limit <= 500:
         raise ValueError("Unexpected torque limit.")
     if limit > LIMIT and abs(goal - start) > 2:
@@ -126,20 +130,27 @@ def trace(bus, baseline, report):
         time.sleep(0.12)
         sample(bus, report, start, cap, 1)
         report["stage"] = "open"
-        target = start + STEP
+        target = report["target"]
         bus.sync_write("Goal_Position", {JAW: target}, normalize=False)
         observe_opening(bus, report, cap, time.monotonic())
     finally:
         release(bus, report)
 
 
-def run_test(robot, report, inspect_follower):
+def run_test(robot, report, inspect_follower, *, compare=False):
     if not sys.stdin.isatty():
         raise ValueError("Interactive confirmation required.")
     print("Powered ID 6 test. Support the arm, empty the jaw and keep hands and cables clear.")
-    print("A startup hold may energize at the current limit (up to 500).")
-    print("One +8 count opening at limit 150 or lower. Be ready to cut motor power.")
-    if input("Type OPEN 6 to proceed or press Enter to cancel: ").strip() != "OPEN 6":
+    if compare:
+        if report["gripper_raw"]["Torque_Limit"] != LIMIT:
+            raise ValueError("Comparison requires the previous limit of 150. No writes sent.")
+        print("One +16 count opening at the existing limit of 150. Be ready to cut motor power.")
+        phrase = "OPEN 16"
+    else:
+        print("A startup hold may energize at the current limit (up to 500).")
+        print("One +8 count opening at limit 150 or lower. Be ready to cut motor power.")
+        phrase = "OPEN 6"
+    if input(f"Type {phrase} to proceed or press Enter to cancel: ").strip() != phrase:
         raise ValueError("Cancelled. No writes sent.")
     fresh = report["preflight"] = {}
     inspect_follower(robot, fresh)
@@ -149,4 +160,4 @@ def run_test(robot, report, inspect_follower):
     if fresh["gripper_raw"]["Torque_Limit"] != report["gripper_raw"]["Torque_Limit"]:
         raise ValueError("Gripper limit changed during confirmation. No writes sent.")
     report["movement"] = {}
-    trace(robot.bus, fresh, report["movement"])
+    trace(robot.bus, fresh, report["movement"], compare=compare)
