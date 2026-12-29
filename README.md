@@ -1,6 +1,6 @@
 # SO-101 sorting arm
 
-- **Milestone 02** | [Record a hand-guided route with LeRobot](MILESTONE02.md). Run `.\teach.bat` with the arm supported and the jaws empty.
+- **Milestone 02** | [Preview the empty hover route and review the short trial instructions](MILESTONE02.md). Run `.\replay.bat` for an offline preview.
 - **Milestone 01** | Camera dashboard and capture instructions below.
 
 ## Milestone 01 · Sorting vision

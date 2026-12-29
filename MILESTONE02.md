@@ -1,8 +1,50 @@
-# Milestone 02 · Teach the SO-101 a route by hand
+# Milestone 02 · Empty hover route
+
+The operator confirmed this sequence for [the December recording](outputs/routes/route-20261229-142840-183736.json).
+
+| Recorded seconds | Event |
+|---|---|
+| 0–8 | Supported rest |
+| 14.05–17.86 | One dot hover with a small adjustment |
+| 19.59–22.86 | Hover over the box |
+| 25.59–27.36 | Settling at rest |
+
+The recording has no grasp or release. It doesn't establish the dot's board coordinates, box clearance or pickup height. Keep this file in place. Replay checks its content against the reviewed version.
+
+## Preview on Windows
+
+From the repo folder in PowerShell, run
+
+```powershell
+git pull --ff-only
+.\replay.bat
+```
+
+The default preview works offline. It skips most initial idle time, keeps both parts of the dot hover and interpolates the original joint positions in steps of at most six encoder counts per 50 ms. It reports 60.2 seconds of planned motion. The shoulder still passes within 18 counts of its calibrated minimum during the return. The full route is **offline only**. No collision or load simulation is included.
+
+## Optional short powered trial
+
+This trial is limited to the beginning of the departure from rest. It anchors the recorded shoulder lift and elbow changes to the current rest pose, then reverses them. The maximum requested changes are +103 and −94 counts (about 9° and 8°). Pan, wrist flex and wrist roll hold their measured positions. The program sends **no writes to the gripper**.
+
+1. Close other arm software. Confirm the base is clamped, the jaws empty and the arm in the folded resting position. Arrange stable mechanical support to catch the arm if torque drops at any point. The support must allow the small movement. Never hold the arm during a powered trial.
+2. Clear people, objects and cables from the motion area. Keep the physical motor power disconnect within reach. If these conditions cannot be met, stay with the offline preview.
+3. With the usual motor supply and the confirmed COM3 adapter, run the command below. For a read-only start check, substitute `--check` for `--trial`. The powered command already includes this check.
+
+```powershell
+.\replay.bat --trial --port COM3
+```
+
+4. Check the displayed limits. Only type `RUN SHORT` when ready. Blank Enter cancels. Current-position preload may briefly energize the five arm motors at their existing limits, potentially 1000/1000. The trial then requests torque off, verifies the goals and reduces any higher arm limits to 350/1000. It leaves those limits reduced. These register settings do not guarantee a particular physical force. Calibration and gains are unchanged.
+5. The program explicitly requests torque on for the five body joints, checks feedback after each step and requests torque off on exit, including on failure. A fault can leave the arm short of rest. **Cut motor power immediately if motion is unexpected, the program hangs or release is unconfirmed.** Ctrl+C requests software cancellation. Serial calls can block, so software cannot guarantee shutdown.
+6. Share the terminal result or the latest `outputs\routes\trial-*.json`. If a check fails, keep the report and stop. Avoid increasing limits or forcing joints into position.
+
+The initial 24-count limit margin, tracking tolerances and timing checks are software guards for this bounded trial. They do not establish physical clearance. Offline tests use a simulated bus. The Windows launcher uses the existing Miniforge LeRobot environment.
+
+## Record a new route by hand
 
 Use the follower as a six-joint recorder, as in the [October pickup](docs/pickup-replay-review.md). This first pass records an empty approach to a pickup point and the fixed box. It sends no motor commands, changes no settings and has no powered replay. The motors will not hold the arm or grip an object.
 
-## On the Windows desktop
+### On the Windows desktop
 
 1. Close all other arm controllers. Keep the base clamped, arm in its stable supported resting position and jaws empty. Clear the route. Use the usual servo supply and confirmed COM3 adapter. Keep the power disconnect accessible.
 2. In the repo's PowerShell terminal run
@@ -18,13 +60,13 @@ Use the follower as a six-joint recorder, as in the [October pickup](docs/pickup
 
 Use `.\teach.bat --port COM4` only if COM4 is the confirmed follower adapter. If the launcher cannot find Miniforge, activate the existing LeRobot environment and use `python teach.py`.
 
-## What to share
+### What to share
 
 Send the comparison lines and route summary, or the resulting `outputs\routes\route-*.json` with the chosen dot noted separately. Incomplete recordings are marked as such. A completed recording means the operator stopped capture and the data could be read. It does not certify a safe path or a successful grasp.
 
 The recorder requests raw positions at 20 Hz and checks torque and servo status at each sample. Serial reads can block. The software cannot prevent another controller from energizing motors. The review flags gaps over 150 ms, little arm travel, missing start or end pauses and fewer than two intermediate pauses. It estimates pauses from a second or more of arm readings within 12 counts of a reference pose. A pause cannot identify the box or a grid dot by itself.
 
-## Offline commands
+### Offline commands
 
 These commands do not connect to the arm. Substitute your saved filename for the example.
 
