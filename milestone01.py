@@ -13,7 +13,8 @@ import numpy as np
 
 from sorter import display
 from sorter.grid import SEED, aligned, calibrate
-from sorter.vision import BOX, CAMERA_XY, COLORS, SHAPES, detect
+from sorter.geometry import CAMERA_HEIGHT, CAMERA_XY, box_estimate
+from sorter.vision import COLORS, SHAPES, detect
 
 WINDOW = "SO-101 | Sorting vision"
 OUTPUT = Path("outputs")
@@ -57,7 +58,7 @@ def save(frame, wrist, grid, board, mask, items, canvas, color, shape):
                       units="mm", board_span=[550, 700], dot_spacing=50,
                       grid_fit_rms_mm=grid.error, grid_pixels=grid.pixels.tolist(),
                       grid_mm=grid.world.tolist(), assumed_camera_xy_mm=CAMERA_XY.tolist(),
-                      fixed_box_estimate=dict(center=BOX[0], size=BOX[1], angle_deg=BOX[2]))
+                      assumed_camera_height_mm=CAMERA_HEIGHT, fixed_box_estimate=box_estimate())
         images["annotated"] = display.overlay(board, items, color, shape)
     with ZipFile(path, "x", compression=ZIP_DEFLATED) as archive:
         archive.writestr("report.json", json.dumps(report, indent=2, allow_nan=False))

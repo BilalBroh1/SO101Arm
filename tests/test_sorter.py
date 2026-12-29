@@ -87,6 +87,17 @@ class TestSorter(unittest.TestCase):
         raw = render([("red", "cube", 265, 460, 59), ("green", "cylinder", 505, 300, 0)])
         self.assertEqual(detect(calibrate(raw).rectify(raw))[0], [])
 
+    def test_opening_and_visible_walls_excluded(self):
+        board = np.full((701, 551, 3), 180, np.uint8)
+        # Include the lower lip, which extends past the old footprint mask.
+        rim = np.int32([[201, 458], [250, 430], [314, 532], [265, 558]])
+        wall = np.int32([[213, 422], [256, 395], [315, 495], [314, 532], [250, 430]])
+        cv.fillConvexPoly(board, rim, INK["blue"])
+        cv.fillPoly(board, [wall], INK["red"])
+        items, mask = detect(board)
+        self.assertEqual(items, [])
+        self.assertFalse(mask.any())
+
     def test_bad_grid_and_manual_recovery(self):
         raw = render([])
         grid = calibrate(raw)
@@ -120,6 +131,13 @@ class TestSorter(unittest.TestCase):
                     report = json.loads(z.read("report.json"))
                     self.assertEqual(report["grid_valid"], valid)
                     self.assertFalse(report["motion_enabled"])
+                    self.assertEqual("fixed_box_estimate" in report, valid)
+                    if valid:
+                        box = report["fixed_box_estimate"]
+                        self.assertFalse(box["motion_verified"])
+                        self.assertEqual(box["height_mm"], 63.5)
+                        np.testing.assert_allclose(box["center"], [263, 459], atol=1)
+                        self.assertGreater(box["rectified_opening_center_px"][1] - box["center"][1], 30)
                     self.assertIn("overhead.png", z.namelist())
                     self.assertIn("dashboard.png", z.namelist())
                     self.assertEqual("annotated.png" in z.namelist(), valid)

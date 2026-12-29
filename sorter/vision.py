@@ -5,26 +5,19 @@ from functools import lru_cache
 import cv2 as cv
 import numpy as np
 
-# Initial camera and fixed box estimates in the physical board frame.
-CAMERA_XY = np.float32([330.2, 0])
-CAMERA_HEIGHT = 876.3
+from .geometry import BOX_EXCLUSION, CAMERA_HEIGHT, CAMERA_XY
+
 ANGLE_STEP = 3
-BOX = ((265., 460.), (114.3, 50.8), 59.)
 ARM = np.int32([[460, 250], [550, 230], [550, 385], [460, 345]])
 COLORS = ("green", "red", "blue")
 SHAPES = ("cylinder", "cube", "triangle")
-
-
-def box_polygon(margin=0):
-    centre, size, angle = BOX
-    return np.int32(cv.boxPoints((centre, tuple(s + margin*2 for s in size), angle)))
 
 
 def masks(board):
     hsv = cv.cvtColor(board, cv.COLOR_BGR2HSV)
     hue, sat, val = cv.split(hsv)
     allowed = ((sat >= 65) & (val >= 24)).astype(np.uint8)
-    cv.fillConvexPoly(allowed, box_polygon(25), 0)
+    cv.fillConvexPoly(allowed, BOX_EXCLUSION, 0)
     cv.fillConvexPoly(allowed, ARM, 0)
     kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (3, 3))
     for color, region in zip(COLORS, ((hue >= 45) & (hue < 92),

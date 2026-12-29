@@ -2,7 +2,8 @@
 import cv2 as cv
 import numpy as np
 
-from .vision import ARM, BOX, box_polygon
+from .geometry import BOX_EXCLUSION, OPENING_CENTER_PX, OPENING_PX, WALL_BASE_PX
+from .vision import ARM
 
 BG = (27, 22, 17)
 PANEL = (42, 34, 27)
@@ -10,6 +11,8 @@ TEXT = (248, 245, 239)
 DIM = (183, 169, 153)
 MINT = (183, 231, 96)
 AMBER = (80, 190, 255)
+CYAN = (248, 219, 44)
+BROWN = (37, 91, 161)
 SWATCH = {"blue": (254, 155, 91), "red": (107, 106, 255), "green": (133, 212, 71)}
 WIDTH, HEIGHT = 1200, 846
 SAVE = (1055, 12, 1176, 50)
@@ -59,10 +62,15 @@ def overlay(board, items, color, shape):
     out = board.copy()
     shaded = board.copy()
     cv.fillConvexPoly(shaded, ARM, BG)
-    cv.fillConvexPoly(shaded, box_polygon(25), BG)
+    cv.fillConvexPoly(shaded, BOX_EXCLUSION, BG)
     cv.addWeighted(shaded, .32, out, .68, 0, out)
-    cv.polylines(out, [box_polygon()], True, AMBER, 2, cv.LINE_AA)
-    cv.drawMarker(out, tuple(map(int, BOX[0])), AMBER, cv.MARKER_CROSS, 14, 2)
+    # Only the two outward-facing walls are visible from the fixed camera.
+    cv.polylines(out, [WALL_BASE_PX], False, BROWN, 2, cv.LINE_AA)
+    for rim, base in zip(OPENING_PX, WALL_BASE_PX):
+        cv.line(out, tuple(rim), tuple(base), BROWN, 2, cv.LINE_AA)
+    cv.polylines(out, [OPENING_PX], True, CYAN, 2, cv.LINE_AA)
+    centre = tuple(np.rint(OPENING_CENTER_PX).astype(int))
+    cv.drawMarker(out, centre, CYAN, cv.MARKER_CROSS, 14, 2, cv.LINE_AA)
     for i, item in enumerate(items, 1):
         ink = MINT if item.matches(color, shape) else AMBER if item.pose != "upright" else TEXT
         cv.drawContours(out, [item.contour], -1, ink, 2, cv.LINE_AA)
@@ -94,7 +102,10 @@ def dashboard(frame, wrist, grid, board, items, color, shape, status):
     else:
         fit_image(canvas, raw, 635, 110, 341, 210)
         fit_image(canvas, wrist, 983, 110, 181, 210)
-    label(canvas, "Box estimate    /    Only upright pieces selectable", 640, 345, AMBER, .52)
+    for x, ink, title in ((640, CYAN, "Opening"), (770, BROWN, "Walls")):
+        cv.line(canvas, (x, 339), (x+18, 339), ink, 4, cv.LINE_AA)
+        label(canvas, title, x+27, 345, TEXT, .51)
+    label(canvas, "Only upright pieces selectable", 880, 345, DIM, .51)
     count = sum(i.matches(color, shape) for i in items)
     label(canvas, f"{count} selected   /   {len(items)} candidates", 640, 393, TEXT, .75, 2)
     label(canvas, f"[C] Color   {color.upper()}", 640, 428, MINT)

@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import cv2 as cv
 import numpy as np
 
+from sorter.geometry import OPENING_PX, WALL_BASE_PX
 from sorter.grid import calibrate
 from sorter.vision import detect
 
@@ -26,6 +27,15 @@ SCENES = {
 
 
 class TestCaptures(unittest.TestCase):
+    def assert_box_alignment(self, board):
+        # Compare the fixed annotation with edges in the unannotated image.
+        edges = cv.Canny(cv.cvtColor(board, cv.COLOR_BGR2GRAY), 20, 50)
+        distance = cv.distanceTransform(255 - edges, cv.DIST_L2, 5)
+        for path in (np.vstack((OPENING_PX, OPENING_PX[0])), WALL_BASE_PX):
+            for a, b in zip(path, path[1:]):
+                x, y = np.rint(np.linspace(a, b, 50)).astype(int).T
+                self.assertGreaterEqual(np.mean(distance[y, x] <= 3), 0.9, (a, b))
+
     def test_shape_pose_and_selection(self):
         for stamp, sideways in SCENES.items():
             path = CAPTURES / f"capture-20261228-{stamp}.zip"
@@ -41,6 +51,7 @@ class TestCaptures(unittest.TestCase):
                             grid = calibrate(frame)
                             self.assertIsNotNone(grid)
                             frame = grid.rectify(frame)
+                        self.assert_box_alignment(frame)
                         items, _ = detect(frame)
                         actual = Counter((f"{i.color} {i.shape}", i.pose) for i in items)
                         self.assertEqual(actual, expected)
