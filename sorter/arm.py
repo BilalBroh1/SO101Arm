@@ -113,8 +113,10 @@ class Follower:
                 continue
         raise ArmError("GRIPPER TORQUE UNKNOWN. Keep clear and disconnect servo power.")
 
-    def test_gripper(self, calibration, baseline, report, *, probe=False):
+    def test_gripper(self, calibration, baseline, report, *, probe=False, goal_enables_torque=False):
         """Re-check after operator consent. Positive counts open the stock jaw."""
+        if probe and goal_enables_torque:
+            raise ArmError("A setup probe must stop on unexpected torque.")
         fresh = inspect(self, calibration)
         report["preflight"] = fresh
         require_ready(fresh)
@@ -143,11 +145,17 @@ class Follower:
                                      expected_position=start)
             report["stage"] = "hold_current_position"
             self._write_gripper(GOAL, start)
-            self._verify_gripper(calibration, start, cap, 0, 2, report)
+            # This follower's probe showed that the goal write itself powers
+            # the jaw. Only the explicitly selected test expects that behavior.
+            self._verify_gripper(calibration, start, cap, int(goal_enables_torque), 2, report)
             if probe:
                 return
-            report["stage"] = "enable"
-            self._write_gripper(TORQUE, 1)
+            if goal_enables_torque:
+                report["stage"] = "verify_hold"
+                time.sleep(0.12)
+            else:
+                report["stage"] = "enable"
+                self._write_gripper(TORQUE, 1)
             self._verify_gripper(calibration, start, cap, 1, 3, report)
             report["stage"] = "open"
             for delta in range(5, EXCURSION+1, 5):

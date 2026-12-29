@@ -70,19 +70,25 @@ def run(args, report):
         print("Manual opening verified on ID 6.")
         if args.mode == "verify-gripper":
             return
+        goal_enables_torque = args.mode == "test-gripper-auto"
+        if goal_enables_torque:
+            print("The first position command will power the gripper after you confirm.")
         confirm(f"POWERED TEST: ID 6 only, open by {EXCURSION} counts (~2.6 motor degrees).\n"
                 "Check the arm is secured, jaws empty, fingers and cables clear.\n"
                 "Be ready to disconnect motor power immediately. Ctrl+C requests a stop.",
                 "OPEN 6")
         report["movement"] = {}
-        bus.test_gripper(calibration, opened, report["movement"])
+        bus.test_gripper(calibration, opened, report["movement"],
+                         goal_enables_torque=goal_enables_torque)
         print("Opening tracked. No return command.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("mode", nargs="?", default="check",
-                        choices=("ports", "check", "verify-gripper", "probe-gripper", "test-gripper"))
+                        choices=("ports", "check", "verify-gripper", "probe-gripper",
+                                 "test-gripper", "test-gripper-auto"),
+                        help="Use test-gripper-auto only if a probe showed the goal write enables torque.")
     parser.add_argument("--port", default="COM3", help="Confirmed follower adapter (default COM3)")
     parser.add_argument("--calibration", type=Path, default=CALIBRATION)
     args = parser.parse_args()

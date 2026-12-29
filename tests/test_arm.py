@@ -152,6 +152,54 @@ class TestArm(unittest.TestCase):
                          + [(6, 40, 0)])
         self.assertTrue(self.report["movement"]["torque_off_verified"])
 
+    def test_goal_powered_opening_from_probed_position(self):
+        # The probe left ID 6 at 2165 with torque off and the limit at 150.
+        jaw = self.bus.memory[6]
+        jaw[42:44] = jaw[56:58] = (2165).to_bytes(2, "little")
+        jaw[48:50] = (150).to_bytes(2, "little")
+        self.bus.auto_enable_on = 42
+        self.execute("test-gripper-auto")
+        movement = self.report["movement"]
+        start = 2165 + self.open_delta
+        self.assertEqual(self.bus.tx, [(6, 42, start+i) for i in range(0, 31, 5)]
+                         + [(6, 40, 0)])
+        self.assertEqual([s["stage"] for s in movement["samples"]],
+                         ["hold_current_position", "verify_hold"] + ["open"] * 6)
+        self.assertTrue(all(s["torque"] == 1 and s["torque_limit"] == 150
+                            for s in movement["samples"]))
+        self.assertEqual(movement["samples"][-1]["position"], start + 30)
+        self.assertTrue(movement["torque_off_verified"])
+
+    def test_goal_powered_mode_requires_exact_torque_transition(self):
+        for trigger, stage in [(48, "set_limit"), (None, "hold_current_position")]:
+            with self.subTest(trigger=trigger):
+                bus = SerialBus()
+                bus.auto_enable_on = trigger
+                bus.memory[6][42:44] = (2108).to_bytes(2, "little")
+                self.bus = bus
+                with patch("serial.Serial", return_value=bus), self.assertRaisesRegex(ArmError, stage):
+                    self.execute("test-gripper-auto")
+                self.assertEqual(bus.tx, [(6, 48, 150)] + ([(6, 42, 2108)] if trigger is None else [])
+                                 + [(6, 40, 0)])
+                self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_goal_powered_hold_drift_prevents_opening(self):
+        self.bus.auto_enable_on = 42
+        def drift(_seconds):
+            self.bus.memory[6][56:58] = (2112).to_bytes(2, "little")
+        with patch("sorter.arm.time.sleep", side_effect=drift), self.assertRaisesRegex(ArmError, "verify_hold"):
+            self.execute("test-gripper-auto")
+        self.assertEqual(self.bus.tx, [(6, 48, 150), (6, 42, 2108), (6, 40, 0)])
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
+    def test_goal_powered_lost_hold_ack_still_releases(self):
+        self.bus.auto_enable_on = 42
+        self.bus.drop = (6, 42, 2108)
+        with self.assertRaises(ArmError):
+            self.execute("test-gripper-auto")
+        self.assertEqual(self.bus.tx, [(6, 48, 150), (6, 42, 2108), (6, 40, 0)])
+        self.assertTrue(self.report["movement"]["torque_off_verified"])
+
     def test_probe_only_holds_then_releases(self):
         jaw = self.bus.memory[6]
         jaw[42:44] = (2049).to_bytes(2, "little")
@@ -170,7 +218,7 @@ class TestArm(unittest.TestCase):
             self.execute("probe-gripper")
         self.accept = True
         jaw[42:44] = b"\x00\x00"
-        for mode in ("probe-gripper", "test-gripper"):
+        for mode in ("probe-gripper", "test-gripper", "test-gripper-auto"):
             with self.assertRaisesRegex(ArmError, "Stored goal"):
                 self.execute(mode)
         jaw[40] = 1
