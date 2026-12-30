@@ -16,6 +16,13 @@ BROWN = (37, 91, 161)
 SWATCH = {"blue": (254, 155, 91), "red": (107, 106, 255), "green": (133, 212, 71)}
 WIDTH, HEIGHT = 1200, 846
 SAVE = (1055, 12, 1176, 50)
+# Display boundary traced from the user's 810 x 360 reference view.
+# Normalized coordinates keep the same framing at different capture sizes.
+WORKSPACE_OUTLINE = np.array([
+    (140, 154), (185, 155), (186, 114), (211, 33),
+    (601, 22), (615, 126), (647, 218), (676, 359),
+    (181, 359), (186, 317), (184, 230), (140, 222),
+], np.float32) / (810, 360)
 
 
 def label(img, text, x, y, color=TEXT, scale=.54, weight=1):
@@ -40,6 +47,20 @@ def fit_image(canvas, img, x, y, width, height):
     return x, y, nw, nh
 
 
+def workspace_preview(frame):
+    """Crop the displayed overhead image without changing detection inputs."""
+    height, width = frame.shape[:2]
+    outline = np.rint(WORKSPACE_OUTLINE * (width, height)).astype(np.int32)
+    outline[:, 0] = np.clip(outline[:, 0], 0, width-1)
+    outline[:, 1] = np.clip(outline[:, 1], 0, height-1)
+    mask = np.zeros((height, width), np.uint8)
+    cv.fillPoly(mask, [outline], 255)
+    masked = np.full_like(frame, BG)
+    masked[mask != 0] = frame[mask != 0]
+    left, top, crop_width, crop_height = cv.boundingRect(outline)
+    return masked[top:top+crop_height, left:left+crop_width].copy()
+
+
 def camera_view(frame, points, wrist=None):
     canvas = panel()
     if points is None:
@@ -49,7 +70,10 @@ def camera_view(frame, points, wrist=None):
         message = f"Click the {name} outer dot in this image.   G  Restart     Esc  Cancel"
         cv.rectangle(canvas, SAVE[:2], SAVE[2:], BG, -1)
     label(canvas, message, 25, 83, AMBER, .68)
-    area = fit_image(canvas, frame, 20, 103, WIDTH-40, HEIGHT-116)
+    # Calibration clicks map directly to the full sensor image. Show that
+    # image while selecting corners, and the cropped preview in normal use.
+    preview = frame if points is not None else workspace_preview(frame)
+    area = fit_image(canvas, preview, 20, 103, WIDTH-40, HEIGHT-116)
     x, y, w, h = area
     for px, py in points or []:
         cv.drawMarker(canvas, (x+round(px*w), y+round(py*h)), MINT, cv.MARKER_CROSS, 22, 2)
@@ -97,6 +121,7 @@ def dashboard(frame, wrist, grid, board, items, color, shape, status):
     raw = frame.copy()
     for pt in grid.pixels:
         cv.circle(raw, tuple(np.rint(pt).astype(int)), max(2, frame.shape[1]//350), MINT, 1)
+    raw = workspace_preview(raw)
     if wrist is None:
         fit_image(canvas, raw, 638, 110, 523, 213)
     else:

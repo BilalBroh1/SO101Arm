@@ -35,6 +35,8 @@ From PowerShell in the repository, run one at a time.
 
 ## Controls and calibration
 
+The overhead camera preview is cropped to the outlined board workspace, including the arm section on the left. This display boundary follows the supplied camera framing and scales with resolution. Outside the outline is hidden. Detection and saved raw captures still use the full frame. Pressing **G** shows the full image for corner selection so existing calibration coordinates remain valid.
+
 | Key | Action |
 | --- | --- |
 | G | In the **raw camera view**, click four **outermost dot centres**, starting top left, then top right, bottom right, bottom left. Avoid paper corners. Press G to start over or Esc to cancel. |
